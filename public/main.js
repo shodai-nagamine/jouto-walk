@@ -262,7 +262,10 @@ const sky = new THREE.Mesh(
 );
 scene.add(sky);
 
-scene.add(new THREE.HemisphereLight(0xbcd9ea, 0x6f6a55, 1.5));
+// 夜(マジムンの刻)に色と強さを差し替えるので、名前を付けて持っておく。
+// 匿名で scene.add していると、あとから触れない
+const hemi = new THREE.HemisphereLight(0xbcd9ea, 0x6f6a55, 1.5);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2dc, 2.3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
@@ -272,6 +275,19 @@ sun.shadow.camera.updateProjectionMatrix();
 sun.shadow.bias = -0.0012;
 sun.shadow.normalBias = 0.55;
 scene.add(sun, sun.target);
+
+// 夜に足元を照らす灯り。**最初から scene に入れておく。**
+// 点光源をあとから足すと、その時点で全マテリアルのシェーダを組み直すことになり、
+// 夜へ切り替えた瞬間に 1 秒近く固まる。強さ 0 で置いておけば影響は無い。
+// 強さは物理量(カンデラ)で効くので、平行光の 2.3 と同じ感覚では点かない。
+// 実測で 1.5 は足元も照らせず、12 でようやく路地の壁がほのかに浮いた
+const lantern = new THREE.PointLight(0xffd7a2, 0, 28, 1.6);
+scene.add(lantern);
+// ヒーダマ(火の玉)と落としたマブイの灯り。同じ理由でここに置き、
+// 出るときに位置と強さだけを動かす。どちらも同時に2つは出ない
+const hidamaLight = new THREE.PointLight(0xff9a44, 0, 22, 1.8);
+const mabuiLight = new THREE.PointLight(0xbfe4ff, 0, 22, 1.8);
+scene.add(hidamaLight, mabuiLight);
 
 // ---------------------------------------------------------------- 質感
 const MAXANISO = renderer.capabilities.getMaxAnisotropy();
@@ -5146,6 +5162,9 @@ function dropCarLines(key) {
   }
   // 消えた道に乗っていた車は湧かし直させる
   for (const c of cars) if (c.L && c.L.tile === key) c.alive = false;
+  // マジムンも同じ線に乗っている。**こちらは先に姿を消す**(車と違って
+  // 1体ずつ Group を持っているので、alive を折るだけでは絵が残る)
+  for (const m of majimuns) if (m.L && m.L.tile === key) killMajimun(m, null);
 }
 
 /**
@@ -5953,6 +5972,7 @@ function rebuildDerived() {
   retargetTrain(keep);
   rebuildBuses();      // 停車位置は busSigns、停止線は signals を見るので駅の後
   seatSeesaa();        // 新しいタイルで生まれた個体だけを歩道に乗せる
+  buildIshiganto();    // 突き当りはタイルをまたぐので、道路網ごと見直す
   settleCouncil();     // 読み込んだタイルの議会マーカーを地表に落とす
   bakeMap();
 }
@@ -6484,6 +6504,8 @@ const seenFish = new Set();       // 一度でも釣った魚(図鑑)
 // いきものは**持ち帰らない**。図鑑に載せるだけなので bag には入れない
 // (オカヤドカリは国の天然記念物で、そもそも持ち帰れない)。
 const seenCrea = new Set();
+// マジムンも図鑑に載るが、いきものとは分けて数える(住みかで並ぶ表ではない)
+const seenMaji = new Set();
 
 function loadPurse() {
   try {
@@ -6492,6 +6514,7 @@ function loadPurse() {
     for (const [k, v] of Object.entries(j.bag || {})) bag.set(k, Number(v) || 0);
     for (const k of j.seenFish || []) seenFish.add(k);
     for (const k of j.seenCrea || []) seenCrea.add(k);
+    for (const k of j.seenMaji || []) seenMaji.add(k);
   } catch { /* 壊れていたら空で始める。持ち物は失っても遊びは続く */ }
 }
 
@@ -6499,7 +6522,7 @@ function savePurse() {
   try {
     localStorage.setItem(PURSE_KEY, JSON.stringify({
       coins, bag: Object.fromEntries(bag), seenFish: [...seenFish],
-      seenCrea: [...seenCrea],
+      seenCrea: [...seenCrea], seenMaji: [...seenMaji],
     }));
   } catch { /* プライベートモードなどで書けないことがある。落とさない */ }
 }
@@ -7503,13 +7526,15 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyF') fishAction();
   else if (e.code === 'KeyH') cycleHazard();
   else if (e.code === 'KeyP') toggleAir();
+  else if (e.code === 'KeyN') toggleNight();
   // 運転中の Space は掘る。ジャンプ・飛行に取られないよう、ここで食い止める
   else if (e.code === 'Space' && operating) { e.preventDefault(); digAction(); }
 });
 
 $('fs-btn').addEventListener('click', fishAction);
 // 画面のボタン。**キーだけの機能を作らない。** スマホには H も P も無い
-for (const [id, fn] of [['btn-haz', () => cycleHazard()], ['btn-air', () => toggleAir()]]) {
+for (const [id, fn] of [['btn-haz', () => cycleHazard()], ['btn-air', () => toggleAir()],
+                        ['btn-yoru', () => toggleNight()]]) {
   const b = $(id);
   if (!b) continue;
   b.addEventListener('click', fn);
@@ -7522,6 +7547,760 @@ $('fs-btn').addEventListener('touchstart', (e) => {
   e.preventDefault();
   fishAction();
 }, { passive: false });
+
+// ---------------------------------------------------------------- マジムンの街
+// 日が落ちると、この街にはもうひとつの住人が出てくる。
+//
+// **マジムン**は沖縄で言う魔物のこと。ここで出すのは、沖縄で広く語られてきた
+// 姿のものだけにしてある。豚のマジムン、アヒラー(アヒル)のマジムン、
+// 古いミシゲー(しゃもじ)が化けたもの、ガジュマルのキジムナー、墓のそばの
+// ユーリーとヒーダマ。
+//
+// **ブナガヤとパーントゥは入れていない。** 前者は やんばる(大宜味)、後者は
+// 宮古島の来訪神で、那覇の街には出ない。ヤンバルクイナを図鑑に入れなかったのと
+// 同じ線引きで、名が知れているからといって出したら嘘になる。
+//
+// 遊びの骨は言い伝えのほうから来ている:
+//
+//   1. **マジムンは曲がれない。** まっすぐにしか進まない、と言われてきた。
+//      OSM の車道中心線(carLines)を継いで歩かせ、**交差点では一番まっすぐな
+//      先だけを選ぶ**。曲がるしかない所では、そのまま突き当りへ突っこむ。
+//   2. **突き当りには石敢當(いしがんとう)が立っている。** 曲がれないマジムンが
+//      家に入ってこないよう、丁字路の正面の塀に据える魔よけ。那覇の旧市街を
+//      歩くと本当にそこらじゅうにある。**この石にぶつかったマジムンは砕ける。**
+//      石の無い突き当りでは、マジムンはそのまま家へ入っていってしまう。
+//   3. **股をくぐられるとマブイ(魂)を落とす。** 豚やアヒルのマジムンが人の
+//      股をくぐると魂を取られる、という言い伝えがある。落としたマブイはその場に
+//      残るので、**戻って拾う**(マブイグミ)。取り返すまで視界が狭くなる。
+//
+// 言い伝えの出どころは沖縄で広く語られてきたもので、市議会の議事録や
+// 文化庁のデータベースのように**一件ずつ典拠に当てられるものではない**。
+// 魚の表と同じ線引きで、言えるのは「沖縄でこう語られてきた」までにとどめ、
+// 「この道にこのマジムンが出る」とは言わない。
+//
+// 石敢當の位置も**実測ではない**。OSM の道路網から突き当りを見つけて置いている。
+// 実在の石敢當そのものではなく、「突き当りには石敢當がある」という街の作法の
+// ほうを再現している。
+
+// -------- 夜(マジムンの刻)
+// 空・霧・光源の色をまとめて差し替える。真っ暗にはしない。那覇の夜は
+// 街の灯りが雲に映って明るいし、何より暗すぎると街が見えなくなって遊べない。
+const DAY = { top: 0x2f7fc4, bot: 0xcfe4ec, fog: [260, 1250],
+              hemiSky: 0xbcd9ea, hemiGnd: 0x6f6a55, hemiI: 1.5,
+              sun: 0xfff2dc, sunI: 2.3, exp: 1.1 };
+const NIGHT = { top: 0x050a17, bot: 0x1b2c3e, fog: [50, 470],
+                hemiSky: 0x2b3c55, hemiGnd: 0x14191c, hemiI: 0.62,
+                sun: 0xaec2ea, sunI: 0.5, exp: 0.98 };
+let night = false;
+
+function applySky(p) {
+  SKY_TOP.setHex(p.top);           // 空ドームの uniform は同じ Color を見ている
+  SKY_BOT.setHex(p.bot);
+  scene.fog.color.setHex(p.bot);
+  scene.fog.near = p.fog[0]; scene.fog.far = p.fog[1];
+  hemi.color.setHex(p.hemiSky); hemi.groundColor.setHex(p.hemiGnd);
+  hemi.intensity = p.hemiI;
+  sun.color.setHex(p.sun); sun.intensity = p.sunI;
+  renderer.toneMappingExposure = p.exp;
+}
+
+/** 夜に切り替える。マジムンが出るのは夜だけ。 */
+function setNight(on) {
+  if (night === on) return;
+  night = on;
+  applySky(night ? NIGHT : DAY);
+  lantern.intensity = night ? 12 : 0;
+  if (!night) {
+    for (const m of majimuns) killMajimun(m, null);
+    dropMabui(null);               // 朝が来たらマブイは戻る
+  }
+  $('btn-yoru')?.classList.toggle('on', night);
+  updateMajiUI();
+  say(night ? 'マジムンの刻。まっすぐな道に気をつけて' : '夜が明けた');
+}
+const toggleNight = () => setNight(!night);
+
+// -------- 石敢當(いしがんとう)
+// 丁字路の突き当りに立てる魔よけの石。**位置は道路網から出す。**
+// carLines の端点を寄せ集めて交差点にし、「その向きから来ると、まっすぐ先が
+// 無い」進入方向を探す。それが突き当り。
+const JOINT_R = 8;            // これだけ近い端点は同じ交差点とみなす(m)
+const STRAIGHT = 0.52;        // まっすぐと認める内積(約58度まで)
+const ishi = [];              // {x, z, y, yaw}
+let ishiMesh = null;
+
+/** 石敢當の板。前の面だけに字が入るよう、UV を面ごとに割り当てる。 */
+function ishiGeometry() {
+  const g = new THREE.BoxGeometry(0.42, 0.72, 0.1);
+  // BoxGeometry の面順は +X,-X,+Y,-Y,+Z,-Z。+Z(前)だけ字のある左半分を見せ、
+  // 残りは無地の右半分を見せる。これで 1 マテリアルのまま InstancedMesh に畳める
+  const uv = g.attributes.uv;
+  for (let f = 0; f < 6; f++) {
+    const front = f === 4;
+    for (let k = 0; k < 4; k++) {
+      const i = f * 4 + k;
+      uv.setX(i, (front ? 0 : 0.5) + uv.getX(i) * 0.5);
+    }
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
+/** 字を彫った琉球石灰岩ふうの面。左半分が字、右半分が無地。 */
+function ishiTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cdc7b6'; g.fillRect(0, 0, 256, 256);
+  // 石の斑。琉球石灰岩は穴だらけで、平らに塗ると発泡スチロールに見える
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256;
+    g.fillStyle = `rgba(${90 + Math.random() * 60},${88 + Math.random() * 56},${76 + Math.random() * 50},.22)`;
+    g.fillRect(x, y, 1 + Math.random() * 3, 1 + Math.random() * 3);
+  }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 40px serif';
+  const chars = ['石', '敢', '當'];
+  chars.forEach((ch, i) => {
+    const y = 58 + i * 68;
+    g.fillStyle = 'rgba(30,26,20,.30)';      // 彫りの影
+    g.fillText(ch, 64, y + 2);
+    g.fillStyle = '#3a332a';
+    g.fillText(ch, 64, y);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = MAXANISO;
+  return t;
+}
+
+/**
+ * いま読み込んでいる道路網から、突き当りを見つけて石敢當を立て直す。
+ * タイルをまたぐ交差点があるので、**タイル1枚ごとではなく毎回まとめて**作る。
+ */
+function buildIshiganto() {
+  ishi.length = 0;
+  if (ishiMesh) { scene.remove(ishiMesh); disposeTree(ishiMesh); ishiMesh = null; }
+  if (!carLines.length) return;
+
+  // 端点を空間ハッシュに入れて寄せる。総当たりだと 3,000 端点で 900 万回になる
+  const cell = JOINT_R;
+  const grid = new Map();
+  const ends = [];
+  for (const L of carLines) {
+    for (const [pi, qi] of [[0, 1], [L.pts.length - 1, L.pts.length - 2]]) {
+      const p = L.pts[pi], q = L.pts[qi];
+      // 端点へ**入ってくる**向き(単位ベクトル)
+      const dx = p.x - q.x, dz = p.z - q.z, m = Math.hypot(dx, dz) || 1;
+      const e = { L, x: p.x, z: p.z, ix: dx / m, iz: dz / m };
+      ends.push(e);
+      const k = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
+      (grid.get(k) ?? grid.set(k, []).get(k)).push(e);
+    }
+  }
+  const near = (x, z) => {
+    const gx = Math.floor(x / cell), gz = Math.floor(z / cell);
+    const out = [];
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        const a = grid.get(`${gx + i},${gz + j}`);
+        if (a) for (const e of a) if (Math.hypot(e.x - x, e.z - z) < JOINT_R) out.push(e);
+      }
+    }
+    return out;
+  };
+
+  const placed = [];
+  for (const e of ends) {
+    const others = near(e.x, e.z);
+    // 行き止まり(自分しか居ない)は突き当りに数えない。石敢當は
+    // **道が交わる所**の作法で、袋小路の奥に据えるものではない
+    if (others.length < 3) continue;
+    // 入ってきた向きにまっすぐ続く道があるなら、そこは突き当りではない
+    let through = false;
+    for (const o of others) {
+      if (o.L === e.L) continue;
+      // o から出ていく向きは、o の「入ってくる向き」の逆
+      if (-(o.ix * e.ix + o.iz * e.iz) > STRAIGHT) { through = true; break; }
+    }
+    if (through) continue;
+    // 進入方向のまま前へ出て、最初に建物へ当たる手前に据える(塀の位置)。
+    // 当たらなければ 3.5m 先。道幅ぶんは必ず離す
+    let px = e.x + e.ix * 3.5, pz = e.z + e.iz * 3.5;
+    for (let d = 2.2; d <= 7; d += 0.5) {
+      const x = e.x + e.ix * d, z = e.z + e.iz * d;
+      if (blocked(x, z, 0.3)) break;
+      px = x; pz = z;
+    }
+    // 同じ交差点の別の進入方向で二重に立てない
+    if (placed.some((q) => Math.hypot(q.x - px, q.z - pz) < 6)) continue;
+    placed.push({ x: px, z: pz });
+    ishi.push({ x: px, z: pz, y: groundAt(px, pz),
+                // 板の前(+Z)を、来た道のほうへ向ける
+                yaw: Math.atan2(-e.ix, -e.iz) });
+  }
+  if (!ishi.length) return;
+
+  ishiMesh = new THREE.InstancedMesh(
+    ishiGeometry(),
+    new THREE.MeshLambertMaterial({ map: ishiTexture() }),
+    ishi.length);
+  const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const pv = new THREE.Vector3(), sv = new THREE.Vector3(1, 1, 1);
+  ishi.forEach((s, i) => {
+    qt.setFromAxisAngle(up, s.yaw);
+    // 少しだけ地面へ埋める。板の高さは 0.72m なので中心を 0.34 に置くと
+    // 下端が 2cm 埋まる。0.42 だと傾いた地面から浮いて見える
+    m4.compose(pv.set(s.x, s.y + 0.34, s.z), qt, sv);
+    ishiMesh.setMatrixAt(i, m4);
+  });
+  ishiMesh.castShadow = ishiMesh.receiveShadow = true;
+  ishiMesh.frustumCulled = false;
+  scene.add(ishiMesh);
+  console.log(`石敢當 ${ishi.length}基（突き当り）`);
+}
+
+/** (x,z) から R の内に石敢當があるか。 */
+function ishiAt(x, z, R = 7) {
+  for (const s of ishi) if (Math.hypot(s.x - x, s.z - z) < R) return s;
+  return null;
+}
+
+// -------- マジムンの表
+// how は出会い方ではなく**居場所**。図鑑の並びもこれで作る。
+//   road=道をまっすぐ / tree=公園の木 / grass=草地 / tomb=墓のそば
+// kuguru: 股をくぐってマブイを取るか。豚とアヒルの言い伝えがこれ
+const MAJIMUN = [
+  { key: 'road', place: 'まっすぐな道', list: [
+    { name: 'ウヮーグヮーマジムン', look: 'pig', kuguru: true,
+      note: '子豚の姿のマジムン。夜道で人の股をくぐり、マブイを持っていく' },
+    { name: 'アヒラーマジムン', look: 'duck', kuguru: true,
+      note: 'アヒルのマジムン。低い姿勢のまま、やはり股をくぐろうとする' },
+    { name: 'シルマジムン', look: 'dog', kuguru: true,
+      note: '白い獣の姿で夜道に出る。曲がれないので、まっすぐ走り抜けていく' },
+    { name: 'アカングヮーマジムン', look: 'baby', kuguru: true,
+      note: '赤ん坊の姿で這ってくる。抱き上げてはいけないと言われる' },
+    { name: 'ミシゲーマジムン', look: 'scoop', kuguru: false,
+      note: '長く使ったミシゲー（しゃもじ）が化けたもの。捨てられた道具は化ける' },
+  ] },
+  { key: 'tree', place: 'ガジュマルの木', list: [
+    { name: 'キジムナー', look: 'kijimuna', kuguru: false,
+      note: '赤い髪の木の精。魚の目玉が好物で、仲良くすると漁を手伝ってくれる' },
+  ] },
+  { key: 'grass', place: '草むら', list: [
+    { name: 'アカマター', look: 'snake', kuguru: false,
+      note: '蛇の化身。夜、若い男の姿で娘のもとへ通ったという話が各地に残る' },
+  ] },
+  { key: 'tomb', place: '墓のそば', list: [
+    { name: 'ユーリー', look: 'yuurei', kuguru: false,
+      note: '幽霊。亀甲墓のまわりを漂う。害はないが、目が合うとついてくる' },
+    { name: 'ヒーダマ', look: 'hidama', kuguru: false,
+      note: '火の玉。尾を引いて宙を流れていく。屋根を越えると火事になるという' },
+  ] },
+];
+const MAJI_BY_NAME = new Map();
+const MAJI_BY_HOME = {};
+for (const sec of MAJIMUN) {
+  for (const e of sec.list) {
+    (MAJI_BY_HOME[sec.key] ??= []).push({ ...e, home: sec.key });
+    MAJI_BY_NAME.set(e.name, { ...e, place: sec.place });
+  }
+}
+const MAJI_TOTAL = MAJI_BY_NAME.size;
+
+// -------- 造形
+// 夜に出るものなので、Lambert の emissive を効かせてうっすら自分で光らせる。
+// そうしないと月明かりだけでは黒い塊にしかならない。
+function makeMajimun(look) {
+  const g = new THREE.Group();
+  const mat = (c, e = c, i = 0.35) => new THREE.MeshLambertMaterial({
+    color: c, emissive: e, emissiveIntensity: i });
+  const put = (geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.set(x, y, z);
+    if (rx || ry || rz) o.rotation.set(rx, ry, rz);
+    g.add(o); return o;
+  };
+  const eyes = (m, y, z, dx = 0.055, r = 0.032) => {
+    const eg = new THREE.SphereGeometry(r, 6, 5);
+    for (const s of [-1, 1]) put(eg, m, s * dx, y, z);
+  };
+  const glow = mat(0xfff0c8, 0xffe08a, 1.4);
+
+  if (look === 'pig') {
+    const skin = mat(0xe4c3bd, 0x6a4a46);
+    put(new THREE.CapsuleGeometry(0.15, 0.26, 6, 10), skin, 0, 0.30, 0, Math.PI / 2);
+    put(new THREE.SphereGeometry(0.125, 8, 7), skin, 0, 0.32, -0.26);
+    put(new THREE.CylinderGeometry(0.05, 0.055, 0.07, 7), skin, 0, 0.30, -0.37, Math.PI / 2);
+    for (const s of [-1, 1]) put(new THREE.ConeGeometry(0.05, 0.09, 4), skin, s * 0.08, 0.42, -0.22);
+    for (const s of [-1, 1]) for (const f of [-1, 1]) {
+      put(new THREE.CylinderGeometry(0.032, 0.028, 0.22, 6), skin, s * 0.09, 0.11, f * 0.13);
+    }
+    put(new THREE.TorusGeometry(0.045, 0.014, 4, 8), skin, 0, 0.36, 0.24, Math.PI / 2);
+    eyes(glow, 0.36, -0.35, 0.055, 0.028);
+  } else if (look === 'duck') {
+    const feather = mat(0xf1ece0, 0x5c5850);
+    put(new THREE.SphereGeometry(0.17, 9, 7), feather, 0, 0.26, 0.02).scale.set(1, 0.85, 1.35);
+    put(new THREE.CylinderGeometry(0.055, 0.07, 0.22, 7), feather, 0, 0.40, -0.13, 0.35);
+    put(new THREE.SphereGeometry(0.085, 8, 6), feather, 0, 0.50, -0.19);
+    put(new THREE.BoxGeometry(0.09, 0.035, 0.14), mat(0xe0a53c, 0x6a4c14), 0, 0.48, -0.28);
+    for (const s of [-1, 1]) put(new THREE.BoxGeometry(0.07, 0.02, 0.10), mat(0xe0a53c, 0x6a4c14), s * 0.06, 0.03, 0.02);
+    eyes(glow, 0.53, -0.24, 0.055, 0.024);
+  } else if (look === 'dog') {
+    const fur = mat(0xf4f2ea, 0x6e6c64);
+    put(new THREE.CapsuleGeometry(0.13, 0.34, 6, 9), fur, 0, 0.42, 0, Math.PI / 2);
+    put(new THREE.SphereGeometry(0.115, 8, 7), fur, 0, 0.48, -0.30);
+    put(new THREE.BoxGeometry(0.09, 0.07, 0.13), fur, 0, 0.44, -0.39);
+    for (const s of [-1, 1]) put(new THREE.ConeGeometry(0.045, 0.11, 4), fur, s * 0.07, 0.58, -0.27);
+    for (const s of [-1, 1]) for (const f of [-1, 1]) {
+      put(new THREE.CylinderGeometry(0.03, 0.026, 0.34, 6), fur, s * 0.10, 0.17, f * 0.16);
+    }
+    put(new THREE.CylinderGeometry(0.022, 0.03, 0.26, 6), fur, 0, 0.54, 0.24, -0.7);
+    eyes(glow, 0.51, -0.38, 0.052, 0.026);
+  } else if (look === 'baby') {
+    const skin = mat(0xe8cdb4, 0x6b503a);
+    put(new THREE.SphereGeometry(0.13, 9, 7), skin, 0, 0.30, 0);
+    put(new THREE.SphereGeometry(0.155, 9, 8), skin, 0, 0.36, -0.19);
+    put(new THREE.SphereGeometry(0.16, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55),
+        mat(0x2a2320, 0x120f0d), 0, 0.37, -0.19);
+    for (const s of [-1, 1]) put(new THREE.CylinderGeometry(0.032, 0.03, 0.24, 6), skin, s * 0.10, 0.17, -0.09, 0.5);
+    for (const s of [-1, 1]) put(new THREE.CylinderGeometry(0.034, 0.032, 0.20, 6), skin, s * 0.08, 0.14, 0.10, -0.5);
+    eyes(glow, 0.36, -0.32, 0.06, 0.03);
+  } else if (look === 'scoop') {
+    const wood = mat(0xd8bf8e, 0x5f5136);
+    // へら(平たい楕円)と柄。これだけで見分けが付く
+    const blade = put(new THREE.SphereGeometry(0.16, 10, 8), wood, 0, 0.42, 0);
+    blade.scale.set(1, 1.25, 0.22);
+    put(new THREE.BoxGeometry(0.055, 0.34, 0.045), wood, 0, 0.12, 0);
+    eyes(glow, 0.46, -0.05, 0.06, 0.028);
+    put(new THREE.TorusGeometry(0.05, 0.012, 4, 10, Math.PI), mat(0x3a2f20, 0x1a1510),
+        0, 0.36, -0.05, 0, 0, Math.PI);
+  } else if (look === 'kijimuna') {
+    const skin = mat(0xd8a878, 0x5e4a34);
+    put(new THREE.CapsuleGeometry(0.11, 0.22, 6, 9), skin, 0, 0.42, 0);
+    put(new THREE.SphereGeometry(0.14, 9, 8), skin, 0, 0.70, 0);
+    // 赤い髪。キジムナーの見分けはここ一点
+    put(new THREE.SphereGeometry(0.19, 9, 8), mat(0xc9401f, 0x8a2a10, 0.6), 0, 0.74, 0.01);
+    for (const s of [-1, 1]) put(new THREE.CylinderGeometry(0.028, 0.024, 0.26, 6), skin, s * 0.14, 0.42, 0, 0, 0, s * 0.35);
+    for (const s of [-1, 1]) put(new THREE.CylinderGeometry(0.03, 0.026, 0.24, 6), skin, s * 0.06, 0.14, 0);
+    eyes(glow, 0.71, -0.12, 0.05, 0.03);
+  } else if (look === 'snake') {
+    // 赤と黒の帯。アカマターの名の由来がこの模様
+    const red = mat(0xa8322a, 0x5a1a15), black = mat(0x241d1a, 0x100c0a);
+    for (let i = 0; i < 9; i++) {
+      const s = put(new THREE.SphereGeometry(0.085, 7, 6), i % 2 ? black : red,
+                    0, 0.09, i * 0.16 - 0.64);
+      s.scale.set(1 - i * 0.04, 0.8, 1.25);
+      (g.userData.seg ??= []).push(s);
+    }
+    put(new THREE.SphereGeometry(0.10, 8, 7), red, 0, 0.10, -0.72).scale.set(1, 0.7, 1.3);
+    eyes(glow, 0.14, -0.80, 0.05, 0.022);
+  } else if (look === 'yuurei') {
+    // 足は描かない。裾を細らせた円錐が「足が無い」ことそのものになる
+    const robe = new THREE.MeshLambertMaterial({
+      color: 0xdfe6ea, emissive: 0x94b0c4, emissiveIntensity: 0.75,
+      transparent: true, opacity: 0.72, depthWrite: false });
+    put(new THREE.ConeGeometry(0.32, 1.10, 10, 1, true), robe, 0, 0.62, 0, Math.PI);
+    put(new THREE.SphereGeometry(0.14, 9, 8), robe, 0, 1.24, 0);
+    put(new THREE.SphereGeometry(0.17, 9, 9, 0, Math.PI * 2, 0, Math.PI * 0.75),
+        mat(0x191519, 0x0a080a, 0.2), 0, 1.26, 0.02).scale.set(1, 1.5, 1);
+    for (const s of [-1, 1]) put(new THREE.CylinderGeometry(0.028, 0.02, 0.34, 6), robe, s * 0.20, 0.98, -0.10, 0.9);
+    eyes(mat(0xffffff, 0xffffff, 1.2), 1.25, -0.12, 0.05, 0.022);
+  } else {  // hidama
+    const core = new THREE.MeshBasicMaterial({ color: 0xffd27a, fog: false });
+    put(new THREE.SphereGeometry(0.20, 10, 8), core, 0, 0, 0);
+    const halo = new THREE.MeshBasicMaterial({
+      color: 0xff8a3c, transparent: true, opacity: 0.32, depthWrite: false, fog: false });
+    put(new THREE.SphereGeometry(0.36, 10, 8), halo, 0, 0, 0);
+    const tail = put(new THREE.ConeGeometry(0.17, 0.85, 8, 1, true), halo, 0, 0, 0.44, Math.PI / 2);
+    tail.rotation.x = -Math.PI / 2;
+    g.userData.hidama = true;
+  }
+  g.traverse((o) => { if (o.isMesh && !o.material.transparent) o.castShadow = true; });
+  return g;
+}
+
+// -------- 湧かしと歩き
+const MAJI_N = 9;                 // 同時に居る数
+// 帯を広くしすぎない。面積は半径の2乗で効くので、120m まで取ると
+// **湧いた9体のほとんどが 100m 先**になり、こちらへ着くまでに30秒かかる
+// (実測: 8秒たっても最寄りが78mだった)。夜道で出会う遊びが始まらない
+const MAJI_NEAR = [22, 85];       // この距離の帯に湧かし直す(m)
+const MAJI_SEE = 17;              // これだけ近づけば「見た」ことにする(m)
+const MAJI_KUGURU = 1.0;          // 股をくぐられる距離(m)
+// 拾い直した直後にまた取られない猶予(秒)。**要る。** 車道のまん中に立って
+// 3分待つ実測で、猶予なしだと 24 回取られた(7秒に1回)。かわす遊びにならない
+const MAJI_GRACE = 14;
+let majiGraceT = 0;
+const MAJI_SPD = { pig: 3.4, duck: 2.6, dog: 5.2, baby: 1.6, scoop: 2.2 };
+const majimuns = [];
+
+for (let i = 0; i < MAJI_N; i++) majimuns.push({ g: null, alive: false });
+
+/** 道以外の住みか(木・草地・墓)を1つ選ぶ。いきものの pickHome と同じ考え方。 */
+function pickMajiHome(kind) {
+  const [near, far] = MAJI_NEAR;
+  const px = player.x, pz = player.z;
+  const inBand = (x, z) => {
+    const d = Math.hypot(x - px, z - pz);
+    return d >= near && d <= far;
+  };
+  if (kind === 'tomb') {
+    const cand = [];
+    for (const q of historicPosts) {
+      if (q.userData.site?.k !== '墓') continue;
+      if (inBand(q.position.x, q.position.z)) cand.push(q);
+    }
+    if (!cand.length) return null;
+    const q = cand[(Math.random() * cand.length) | 0];
+    const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 7;
+    const x = q.position.x + Math.cos(a) * r, z = q.position.z + Math.sin(a) * r;
+    return { x, z, y: groundAt(x, z) };
+  }
+  if (kind === 'tree') {
+    const cand = [];
+    for (const t of tiles.values()) {
+      if (Math.abs(t.offX - px) > far + HALF || Math.abs(t.offZ - pz) > far + HALF) continue;
+      for (const tr of t.trees ?? []) if (inBand(tr.x, tr.z)) cand.push(tr);
+    }
+    if (!cand.length) return null;
+    const tr = cand[(Math.random() * cand.length) | 0];
+    // 枝のあいだに座らせる。幹のてっぺんより少し下
+    return { x: tr.x, z: tr.z, y: tr.y + tr.h * 0.82, tree: tr };
+  }
+  // grass: 公園の輪の頂点から。木と同じく、面の側から選ぶので外れが出ない
+  const ring = [];
+  for (const t of tiles.values()) {
+    if (Math.abs(t.offX - px) > far + HALF || Math.abs(t.offZ - pz) > far + HALF) continue;
+    for (const p of t.data.parks ?? []) {
+      if (p.k === 'pitch') continue;
+      for (let i = 0; i < p.f.length; i += 2) {
+        const x = t.X(p.f[i]), z = t.Z(p.f[i + 1]);
+        if (inBand(x, z)) ring.push([x, z]);
+      }
+    }
+  }
+  for (let k = 0; k < 20 && ring.length; k++) {
+    const [x, z] = ring[(Math.random() * ring.length) | 0];
+    if (blocked(x, z, 0.9)) continue;
+    return { x, z, y: groundAt(x, z) };
+  }
+  return null;
+}
+
+/**
+ * 帯の中に入っている道の点を集める。線ごとに 12m おきに見る。
+ *
+ * **数え直しは覚えておく。** 読み込み済みの道は 9km2 で 2,000 本 80km あり、
+ * 12m おきだと 1 回で 6,600 点を測ることになる。湧かし直しのたびに走らせると
+ * 毎フレーム 1 万点を超えるので、プレイヤーが 25m 動くまでは前の結果を使う
+ * (帯は 26〜120m なので、25m ずれても取りこぼしにはならない)。
+ */
+let majiCand = [], majiCandAt = null;
+function majiRoadCandidates() {
+  if (majiCandAt && Math.hypot(majiCandAt.x - player.x, majiCandAt.z - player.z) < 25
+      && majiCandAt.n === carLines.length) return majiCand;
+  const [near, far] = MAJI_NEAR;
+  const out = [];
+  for (const L of carLines) {
+    for (let d = 0; d <= L.len; d += 12) {
+      const q = walkAt(L, d);
+      const dist = Math.hypot(q.x - player.x, q.z - player.z);
+      if (dist >= near && dist <= far) out.push({ L, d });
+    }
+  }
+  majiCand = out;
+  majiCandAt = { x: player.x, z: player.z, n: carLines.length };
+  return out;
+}
+
+function spawnMajimun(m) {
+  // 道のものを厚めに出す。まっすぐ歩くところがこの遊びの中身なので
+  const pool = ['road', 'road', 'road', 'road', 'tree', 'grass', 'tomb'];
+  const kind = pool[(Math.random() * pool.length) | 0];
+  const list = MAJI_BY_HOME[kind];
+  const e = list[(Math.random() * list.length) | 0];
+
+  let seat = null;
+  if (kind === 'road') {
+    // **候補を先に距離で絞る。** 適当な線を引いてから帯で落とす書き方だと、
+    // 9km2 に 2,000 本ある道に対して帯は半径 120m しかないので、ほとんど当たらない
+    // (実測で 30 回試して 2 割しか座れず、夜になっても 2 体しか出なかった)
+    const cand = majiRoadCandidates();
+    if (!cand.length) { m.alive = false; return; }
+    const c = cand[(Math.random() * cand.length) | 0];
+    const q = walkAt(c.L, c.d);
+    // **プレイヤーのほうへ向かせる。** マジムンはまっすぐにしか進まないので、
+    // 向きを賽で決めると、湧いた先から遠ざかっていって二度と出会わない
+    const ahead = walkAt(c.L, Math.min(c.L.len, c.d + 6));
+    const toward = Math.hypot(ahead.x - player.x, ahead.z - player.z)
+                 < Math.hypot(q.x - player.x, q.z - player.z) ? 1 : -1;
+    seat = { L: c.L, d: c.d, dir: toward, x: q.x, z: q.z };
+  } else {
+    const h = pickMajiHome(kind);
+    if (h) seat = { home: h, x: h.x, z: h.z };
+  }
+  if (!seat) { m.alive = false; return; }
+
+  if (m.g) { scene.remove(m.g); disposeTree(m.g); }
+  m.g = makeMajimun(e.look);
+  m.e = e; m.kind = kind; m.alive = true; m.fade = 1; m.phase = Math.random() * 6.28;
+  m.L = seat.L ?? null; m.d = seat.d ?? 0; m.dir = seat.dir ?? 1; m.home = seat.home ?? null;
+  m.hit = false;                 // すでにこの個体に股をくぐられたか
+  scene.add(m.g);
+  placeMajimun(m, 0);
+}
+
+/** 消す。ishi を渡すと石敢當で砕けたことにして、そこに粒を散らす。 */
+function killMajimun(m, at) {
+  if (m.g?.userData.hidama) hidamaLight.intensity = 0;
+  if (m.g) {
+    if (at) puffAt(m.g.position.x, m.g.position.y + 0.4, m.g.position.z);
+    scene.remove(m.g); disposeTree(m.g); m.g = null;
+  }
+  m.alive = false;
+}
+
+// 砕けた印。使い回す1つの粒の群れで足りる(同時に2体は砕けない)
+let puff = null, puffT = 0;
+function puffAt(x, y, z) {
+  if (!puff) {
+    const n = 40;
+    const pos = new Float32Array(n * 3), vel = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, e = Math.random() * 1.2;
+      vel[i * 3] = Math.cos(a) * (1 + Math.random() * 2.4);
+      vel[i * 3 + 1] = 1.2 + e * 2.2;
+      vel[i * 3 + 2] = Math.sin(a) * (1 + Math.random() * 2.4);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    puff = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: 0xffe2a8, size: 0.16, transparent: true, depthWrite: false, fog: false }));
+    puff.userData.vel = vel;
+    puff.frustumCulled = false;
+    scene.add(puff);
+  }
+  puff.position.set(x, y, z);
+  const p = puff.geometry.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, 0, 0, 0);
+  p.needsUpdate = true;
+  puff.visible = true;
+  puffT = 0.9;
+}
+
+function stepPuff(dt) {
+  if (!puff?.visible) return;
+  puffT -= dt;
+  if (puffT <= 0) { puff.visible = false; return; }
+  const p = puff.geometry.attributes.position, v = puff.userData.vel;
+  for (let i = 0; i < p.count; i++) {
+    p.setXYZ(i, p.getX(i) + v[i * 3] * dt,
+             p.getY(i) + v[i * 3 + 1] * dt, p.getZ(i) + v[i * 3 + 2] * dt);
+    v[i * 3 + 1] -= 7 * dt;
+  }
+  p.needsUpdate = true;
+  puff.material.opacity = Math.min(1, puffT / 0.5);
+}
+
+/** 姿を置く。歩きの上下や漂いはここで足す。 */
+function placeMajimun(m, dt) {
+  const g = m.g;
+  if (!g) return;
+  if (m.kind === 'road') {
+    const q = walkAt(m.L, m.d);
+    g.position.set(q.x, groundAt(q.x, q.z), q.z);
+    g.rotation.y = q.yaw + (m.dir > 0 ? Math.PI : 0);
+    // 歩きの上下。ミシゲーは跳ねる(道具なので脚が無い)
+    const bob = m.e.look === 'scoop'
+      ? Math.abs(Math.sin(m.phase * 6)) * 0.30
+      : Math.sin(m.phase * 9) * 0.035;
+    g.position.y += bob;
+  } else if (m.kind === 'tree') {
+    const h = m.home;
+    g.position.set(h.x, h.y + Math.sin(m.phase * 0.9) * 0.06, h.z);
+    g.rotation.y = Math.sin(m.phase * 0.4) * 1.2;
+  } else if (m.kind === 'grass') {
+    const h = m.home;
+    const a = m.phase * 0.35;
+    g.position.set(h.x + Math.cos(a) * 2.2, groundAt(h.x, h.z) + 0.02, h.z + Math.sin(a) * 2.2);
+    g.rotation.y = -a + Math.PI / 2;
+    // うねり。節を左右に振る
+    (g.userData.seg ?? []).forEach((s, i) => {
+      s.position.x = Math.sin(m.phase * 3 - i * 0.7) * 0.09;
+    });
+  } else {
+    const h = m.home;
+    if (m.e.look === 'hidama') {
+      // 宙を大きく流れる。屋根より上まで上がる
+      const a = m.phase * 0.42;
+      g.position.set(h.x + Math.cos(a) * 9, h.y + 4.5 + Math.sin(m.phase * 0.8) * 2.4,
+                     h.z + Math.sin(a) * 9);
+      hidamaLight.position.copy(g.position);
+      hidamaLight.intensity = night ? 26 : 0;
+      g.rotation.y = -a;
+    } else {
+      g.position.set(h.x + Math.sin(m.phase * 0.3) * 1.4,
+                     h.y + 0.35 + Math.sin(m.phase * 0.7) * 0.18,
+                     h.z + Math.cos(m.phase * 0.23) * 1.4);
+      g.rotation.y += dt * 0.25;
+    }
+  }
+}
+
+/**
+ * まっすぐ続く道を探す。**曲がれない**のがマジムンの決まりなので、
+ * 車(nextCarLine)のように候補から任意に選ばず、一番まっすぐな1本だけを返す。
+ * 見つからなければ null = そこが突き当り。
+ */
+function nextStraight(from, px, pz, ix, iz, R = JOINT_R) {
+  let best = null, bestDot = STRAIGHT;
+  for (const L of carLines) {
+    if (L === from) continue;
+    const n = L.pts.length;
+    for (const [pi, qi, dir, d0] of [[0, 1, 1, 0], [n - 1, n - 2, -1, L.len]]) {
+      const p = L.pts[pi], q = L.pts[qi];
+      if (Math.hypot(p.x - px, p.z - pz) > R) continue;
+      const ox = q.x - p.x, oz = q.z - p.z, mm = Math.hypot(ox, oz) || 1;
+      const dot = (ox / mm) * ix + (oz / mm) * iz;
+      if (dot > bestDot) { bestDot = dot; best = { L, dir, d: d0 }; }
+    }
+  }
+  return best;
+}
+
+/** マジムンを1フレーム動かす。夜でなければ何も出さない。 */
+function stepMajimun(dt) {
+  stepPuff(dt);
+  if (majiGraceT > 0) majiGraceT -= dt;
+  if (!night) return;
+  let budget = 2;                // 湧かし直しは1フレーム2体まで(いきものと同じ)
+  for (const m of majimuns) {
+    if (!m.alive) {
+      if (budget <= 0) continue;
+      budget--;
+      spawnMajimun(m);
+      if (!m.alive) continue;
+    }
+    m.phase += dt;
+    if (m.kind === 'road') {
+      const spd = MAJI_SPD[m.e.look] ?? 3;
+      m.d += m.dir * spd * dt;
+      // 端に着いた。まっすぐ続く先だけを探す
+      if (m.d > m.L.len || m.d < 0) {
+        const end = m.dir > 0 ? m.L.pts[m.L.pts.length - 1] : m.L.pts[0];
+        const prev = m.dir > 0 ? m.L.pts[m.L.pts.length - 2] : m.L.pts[1];
+        const ix0 = end.x - prev.x, iz0 = end.z - prev.z, mm = Math.hypot(ix0, iz0) || 1;
+        const nx = nextStraight(m.L, end.x, end.z, ix0 / mm, iz0 / mm);
+        if (nx) {
+          m.L = nx.L; m.d = nx.d; m.dir = nx.dir;
+        } else {
+          // 突き当り。石敢當があれば砕け、無ければそのまま家へ入っていく
+          const s = ishiAt(end.x, end.z, 9);
+          const near = Math.hypot(end.x - player.x, end.z - player.z);
+          killMajimun(m, s);
+          if (near < 60) {
+            say(s ? `${m.e.name} が石敢當にぶつかって砕けた`
+                  : `${m.e.name} が突き当りの家へ入っていった`);
+          }
+          continue;
+        }
+      }
+    }
+    placeMajimun(m, dt);
+
+    const d = Math.hypot(m.g.position.x - player.x, m.g.position.z - player.z);
+    if (d > MAJI_NEAR[1] * 1.35) { killMajimun(m, null); continue; }
+
+    // 見た記録。近づけば向きに関わらず載る(向こうから来るので)
+    if (d < MAJI_SEE) recordMajimun(m.e);
+
+    // 股をくぐる。豚とアヒルの言い伝え。1体につき1回だけ
+    if (!m.hit && m.e.kuguru && d < MAJI_KUGURU && !mabui && majiGraceT <= 0 &&
+        Math.abs(m.g.position.y - (player.y - EYE)) < 1.6) {
+      m.hit = true;
+      dropMabui({ x: player.x, z: player.z, by: m.e.name });
+    }
+  }
+}
+
+/** 図鑑に載せる。すでに載っていれば黙って何もしない。 */
+function recordMajimun(e) {
+  if (seenMaji.has(e.name)) return;
+  seenMaji.add(e.name);
+  savePurse();
+  updateMajiUI();
+  say(`${e.name} を図鑑に載せた — ${e.note}`);
+}
+
+// -------- マブイ落としとマブイグミ
+// 股をくぐられると、その場にマブイ(魂)が残る。**死にはしない。**
+// 沖縄では驚いた拍子に落ちたマブイを、落とした場所へ戻って拾い直す
+// (マブイグミ)。この街でもそうする。取り返すまで視界が狭くなる。
+const MABUI_R = 2.6;             // 拾える距離(m)
+// **いったん離れないと拾えない。** マブイは足元に落ちるので、距離だけで拾わせると
+// 落ちた瞬間に自分で拾ってしまい、何も起きない(実測でそうなった)。驚いて
+// その場を離れ、あとから戻る、というのがマブイグミの形なので、そのとおりにする
+const MABUI_ARM = 12;            // これだけ離れると拾えるようになる(m)
+let mabui = null;                // {x, z, g, armed}
+
+function dropMabui(at) {
+  if (mabui) { scene.remove(mabui.g); disposeTree(mabui.g); mabui = null; }
+  mabuiLight.intensity = 0;
+  if (!at) { applySky(night ? NIGHT : DAY); updateMajiUI(); return; }
+  const g = new THREE.Group();
+  const orb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.26, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xdff0ff, fog: false }));
+  orb.position.y = 1.1;
+  g.add(orb);
+  // 遠くからでも戻れるように光の柱を立てる(シーサーと同じ目印の作り)
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.5, 90, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x9fd6ff, transparent: true, opacity: 0.16,
+                                  side: THREE.DoubleSide, depthWrite: false, fog: false }));
+  beam.position.y = 45;
+  g.add(beam);
+  g.position.set(at.x, groundAt(at.x, at.z), at.z);
+  mabuiLight.position.set(at.x, g.position.y + 1.1, at.z);
+  mabuiLight.intensity = 20;
+  scene.add(g);
+  mabui = { x: at.x, z: at.z, g, armed: false };
+  // 落としているあいだは視界が狭くなる。マブイを落とすとはそういうこと
+  scene.fog.near = 12; scene.fog.far = 170;
+  updateMajiUI();
+  say(`${at.by} に股をくぐられた。マブイを落とした — いったん離れ、光の柱へ戻る`);
+}
+
+function stepMabui(dt) {
+  if (!mabui) return;
+  mabui.g.children[0].position.y = 1.1 + Math.sin(performance.now() / 520) * 0.12;
+  mabui.g.rotation.y += dt * 0.6;
+  const d = Math.hypot(mabui.x - player.x, mabui.z - player.z);
+  if (!mabui.armed) {
+    if (d > MABUI_ARM) mabui.armed = true;
+    return;
+  }
+  if (d < MABUI_R) {
+    dropMabui(null);
+    majiGraceT = MAJI_GRACE;
+    say('マブイグミ。魂が戻った');
+  }
+}
+
+// -------- HUD
+function updateMajiUI() {
+  const row = $('maji-row');
+  if (row) row.style.display = night || seenMaji.size ? '' : 'none';
+  const v = $('majicount');
+  if (v) v.textContent = mabui ? 'マブイ落とし' : `${seenMaji.size} / ${MAJI_TOTAL} 種`;
+  if (v) v.style.color = mabui ? '#9fd6ff' : '';
+}
+
+// 起動時のぶん。rebuildDerived はタイルを足し引きしたときにしか走らないので、
+// 最初に読んである数枚のぶんはここで立てる
+buildIshiganto();
+updateMajiUI();
 
 // ---------------------------------------------------------------- 議会パネル
 const COUNCIL_R = 16;          // この距離まで近づくと出る(m)
@@ -7776,6 +8555,9 @@ function tick() {
   }
   if (operating) stepOperate(dt);
   stepPlanes(dt);
+  // マジムンは夜だけ。stepMajimun の中で夜かどうかを見る(砕けた粒は昼も消え切る)
+  if (active && !inShop) stepMajimun(dt);
+  stepMabui(dt);
   if ((frame & 15) === 0) updateAirUI();
 
   if (active && !riding && !operating) {
@@ -7898,6 +8680,9 @@ function tick() {
   sun.target.position.set(player.x, groundAt(player.x, player.z), player.z);
   sun.position.set(player.x + 150, groundAt(player.x, player.z) + 260, player.z + 110);
   sun.target.updateMatrixWorld();
+
+  // 夜の足元の灯り。強さ 0 のときも位置だけは合わせておく(点け始めが自然になる)
+  lantern.position.set(player.x, player.y + 0.6, player.z);
 
   stepTrain(dt);
   stepCars(dt, sigT);
@@ -8838,7 +9623,8 @@ function drawSpeciesPic(cv, e, seen) {
   let ok = false;
   try {
     ok = (typeof drawSpeciesFish === 'function' && drawSpeciesFish(ctx, e.name, W, H))
-      || (typeof drawSpeciesLand === 'function' && drawSpeciesLand(ctx, e.name, W, H));
+      || (typeof drawSpeciesLand === 'function' && drawSpeciesLand(ctx, e.name, W, H))
+      || (typeof drawSpeciesMajimun === 'function' && drawSpeciesMajimun(ctx, e.name, W, H));
   } catch { ok = false; }      // 1種の絵が落ちても図鑑ごと閉じないように
   if (!ok) return false;
   if (!seen) {
@@ -8924,6 +9710,42 @@ function zukanSection(pane, sec, seen) {
 }
 
 /**
+ * マジムンの札。いきものの札と骨は同じだが、載せる中身が違う。
+ * **大きさは書かない。** 図鑑の「〜cm」は釣った実寸のことで、
+ * 言い伝えの生き物に実寸は無い。代わりに股をくぐるかどうかを出す。
+ */
+function zukanMajiCard(e, seen) {
+  const card = document.createElement('div');
+  card.className = 'zukan-card' + (seen ? '' : ' unknown');
+  const pic = document.createElement('canvas');
+  pic.className = 'zukan-pic';
+  if (drawSpeciesPic(pic, e, seen)) card.appendChild(pic);
+  const nameEl = document.createElement('div');
+  nameEl.className = 'zukan-card-name';
+  nameEl.textContent = seen ? e.name : '？？？';
+  card.appendChild(nameEl);
+  const tags = document.createElement('div');
+  tags.className = 'zukan-tags';
+  const tag = (text, col) => {
+    const q = document.createElement('span');
+    q.className = 'zukan-tag';
+    q.textContent = text; q.style.color = col;
+    tags.appendChild(q);
+  };
+  // 未発見でも「股をくぐる」だけは出す。夜道で何に気をつけるかの手がかりになる
+  if (e.kuguru) tag('股をくぐる', '#e8642f');
+  if (seen) tag('見た', 'rgba(246,243,234,.5)');
+  card.appendChild(tags);
+  if (seen) {
+    const d = document.createElement('div');
+    d.className = 'zukan-card-desc';
+    d.textContent = e.note;
+    card.appendChild(d);
+  }
+  return card;
+}
+
+/**
  * 開くたびに作り直す。記録は遊んでいるあいだに増えるので。
  *
  * 並びは LIVING の順(住みか順)そのまま。水辺と陸で札を振り分ける。
@@ -8950,6 +9772,29 @@ function renderZukan() {
   // 両方で数える(見出しの数と足し合わせたときに合うほうを採る)
   $('zukan-tab-water').textContent = `水辺 ${counts.水辺[0]} / ${counts.水辺[1]}`;
   $('zukan-tab-land').textContent = `陸 ${counts.陸[0]} / ${counts.陸[1]}`;
+
+  // マジムンは**いきものと同じ分母に入れない**。魔物は生き物ではないし、
+  // 混ぜると「ぜんぶ 29 種」が夜のあるなしで動いてしまう
+  const mg = [...MAJI_BY_NAME.keys()].filter((n) => seenMaji.has(n)).length;
+  $('zukan-prog-maji-text').textContent = `マジムン ${mg} / ${MAJI_TOTAL} 種`;
+  $('zukan-prog-maji-fill').style.width =
+    `${MAJI_TOTAL ? (mg / MAJI_TOTAL) * 100 : 0}%`;
+  $('zukan-tab-maji').textContent = `マジムン ${mg} / ${MAJI_TOTAL}`;
+  const pm = $('zukan-pane-maji');
+  pm.replaceChildren();
+  for (const sec of MAJIMUN) {
+    const box = document.createElement('div');
+    const got = sec.list.filter((e) => seenMaji.has(e.name)).length;
+    const h = document.createElement('h3');
+    h.className = 'zukan-category-title';
+    h.textContent = `${sec.place}　${got} / ${sec.list.length}`;
+    box.appendChild(h);
+    const grid = document.createElement('div');
+    grid.className = 'zukan-grid';
+    for (const e of sec.list) grid.appendChild(zukanMajiCard(e, seenMaji.has(e.name)));
+    box.appendChild(grid);
+    pm.appendChild(box);
+  }
 }
 
 function openZukan() {
@@ -8967,7 +9812,8 @@ $('btn-zukan').addEventListener('click', openZukan);
 zukanEl.querySelector('.zukan-close').addEventListener('click', closeZukan);
 zukanEl.querySelector('.zukan-backdrop').addEventListener('click', closeZukan);
 {
-  const tabs = [['zukan-tab-water', 'zukan-pane-water'], ['zukan-tab-land', 'zukan-pane-land']];
+  const tabs = [['zukan-tab-water', 'zukan-pane-water'], ['zukan-tab-land', 'zukan-pane-land'],
+                ['zukan-tab-maji', 'zukan-pane-maji']];
   for (const [tid] of tabs) {
     $(tid).addEventListener('click', () => {
       for (const [t, p] of tabs) {
@@ -9025,7 +9871,17 @@ window.dbg = { player, seesaa, groundAt, supportY, blocked, onRoad, rstore, scen
   get opLoad() { return opLoad; },
   // 図鑑(検証用)
   renderZukan, openZukan, closeZukan, zukanOpen, zukanSeen,
-  drawSpeciesFish, drawSpeciesLand, drawSpeciesPic,
+  drawSpeciesFish, drawSpeciesLand, drawSpeciesPic, drawSpeciesMajimun,
+  // マジムン(検証用)。夜にしなくても湧かし直しと歩きを回せる
+  get night() { return night; }, setNight, toggleNight,
+  MAJIMUN, MAJI_BY_NAME, MAJI_TOTAL, seenMaji, majimuns, stepMajimun,
+  spawnMajimun, killMajimun, makeMajimun, nextStraight, recordMajimun,
+  ishi, buildIshiganto, ishiAt, get mabui() { return mabui; }, dropMabui, stepMabui,
+  majiRoadCandidates, updateMajiUI, applySky, DAY, NIGHT,
+  majiState: () => majimuns.filter((m) => m.alive).map((m) => ({
+    名: m.e.name, 住みか: m.kind,
+    距離: +Math.hypot(m.g.position.x - player.x, m.g.position.z - player.z).toFixed(1),
+  })),
   // ハザード(検証用)。ランクと想定水位をその場で引ける
   // 空の実機(検証用)。取り込みを待たずに引ける
   planes, fetchPlanes, stepPlanes, planeNear, toggleAir, updateAirUI,
@@ -9090,7 +9946,8 @@ window.dbg = { player, seesaa, groundAt, supportY, blocked, onRoad, rstore, scen
   flyState: () => ({ flying, jumpHeld, holdUsed, held: performance.now() - jumpSince }) };
 
 // ---------------------------------------------------------------- 図鑑の絵
-// 札に載せる 29 種の絵。写真は貼らない。この街は紅型の千鳥も「三角と丸」で
+// 札に載せるいきもの 29 種の絵（マジムン 9 種は下の「マジムンの絵」の節）。
+// 写真は貼らない。この街は紅型の千鳥も「三角と丸」で
 // 描いているので、絵も手続きで描く(権利・外部ファイル・容量がすべてゼロになる)。
 // 造形は Antigravity(agy)に契約を渡して書かせたものを検分して取り込んだ。
 //
@@ -9836,6 +10693,241 @@ function drawSpeciesLand(ctx, name, w, h) {
             drawLines([0.1, 0.1, 0.3, 0.1], 0.04, "#789");
             drawEllipse(0.3, 0.1, 0.06, 0.04, 0, "#89a", null);
             break;
+
+        default:
+            found = false;
+            break;
+    }
+
+    ctx.restore();
+    return found;
+}
+
+// ---------------------------------------------------------------- マジムンの絵
+// 図鑑のマジムンの札。いきものの絵と同じ契約で描く(canvas 2D の基本操作だけ /
+// 外部ファイル・drawImage・fillText 禁止 / Math.random 禁止 / 背景は塗らない /
+// 知らない名前は false を返す)。
+//
+// **見分けどころを1つずつ決めてある。** そうしないと「暗い獣の絵」が5枚できる。
+//   ウヮーグヮー=巻いた尾と鼻先の円盤 / アヒラー=橙のくちばしと水かき /
+//   シル=白一色で尾が立つ / アカングヮー=這う姿と大きな頭 /
+//   ミシゲー=しゃもじそのもの / キジムナー=赤い髪 / アカマター=赤と黒の帯 /
+//   ユーリー=足が無い / ヒーダマ=尾を引く火の玉。
+//
+// **全員に光る目を入れる。** 夜にしか出ないものなので、これが札の側でも
+// 「いきものではない」しるしになる。
+function drawSpeciesMajimun(ctx, name, w, h) {
+    ctx.save();
+    const s = Math.min(w, h) * 0.42;
+    ctx.translate(w * 0.5, h * 0.5);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const ell = (x, y, rx, ry, rot, fill, stroke, lw) => {
+        ctx.beginPath();
+        ctx.ellipse(x * s, y * s, rx * s, ry * s, rot, 0, Math.PI * 2);
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = (lw ?? 0.03) * s; ctx.stroke(); }
+    };
+    const poly = (pts, fill, stroke, lw) => {
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i += 2) {
+            if (i === 0) ctx.moveTo(pts[i] * s, pts[i + 1] * s);
+            else ctx.lineTo(pts[i] * s, pts[i + 1] * s);
+        }
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = (lw ?? 0.03) * s; ctx.stroke(); }
+    };
+    const line = (pts, lw, col) => {
+        ctx.beginPath();
+        ctx.lineWidth = lw * s;
+        for (let i = 0; i < pts.length; i += 2) {
+            if (i === 0) ctx.moveTo(pts[i] * s, pts[i + 1] * s);
+            else ctx.lineTo(pts[i] * s, pts[i + 1] * s);
+        }
+        ctx.strokeStyle = col;
+        ctx.stroke();
+    };
+    // 光る目。中心の白と、そのまわりの暈し2枚。夜のものだというしるし
+    const eye = (x, y, r) => {
+        ell(x, y, r * 2.6, r * 2.6, 0, 'rgba(255,226,150,.16)');
+        ell(x, y, r * 1.6, r * 1.6, 0, 'rgba(255,226,150,.34)');
+        ell(x, y, r, r, 0, '#fff6d8');
+    };
+    // 足元の影。地面に居るものだけに敷く
+    const shade = (x, rx) => ell(x, 0.98, rx, 0.09, 0, 'rgba(20,26,34,.30)');
+
+    let found = true;
+
+    switch (name) {
+        // 子豚。鼻先の円盤と巻いた尾で「豚」と分かる
+        case 'ウヮーグヮーマジムン': {
+            shade(0, 0.72);
+            const body = '#e6c6c0', dark = '#9a706c';
+            line([0.62, 0.62, 0.86, 0.30], 0.07, body);       // 巻き尾の付け根
+            ell(0.90, 0.24, 0.11, 0.11, 0, null, body, 0.06);
+            for (const lx of [-0.42, -0.16, 0.30, 0.54]) line([lx, 0.55, lx, 0.90], 0.11, dark);
+            ell(0.06, 0.34, 0.62, 0.34, 0, body, dark, 0.035);
+            ell(-0.62, 0.28, 0.30, 0.28, 0, body, dark, 0.035);
+            poly([-0.52, 0.02, -0.40, -0.26, -0.30, 0.00], '#c99e99');   // 耳
+            poly([-0.78, -0.02, -0.72, -0.28, -0.62, -0.04], '#c99e99');
+            ell(-0.92, 0.36, 0.11, 0.13, 0, '#cf9f9a', dark, 0.03);      // 鼻先
+            ell(-0.95, 0.32, 0.024, 0.03, 0, '#6b4744');
+            ell(-0.95, 0.41, 0.024, 0.03, 0, '#6b4744');
+            eye(-0.68, 0.20, 0.055);
+            break;
+        }
+
+        // アヒル。橙のくちばしと水かきが決め手
+        case 'アヒラーマジムン': {
+            shade(0.05, 0.60);
+            const feather = '#f2ece0', dark = '#a29a8a', bill = '#e0a53c';
+            poly([0.30, 0.86, 0.62, 0.86, 0.46, 0.96], bill);            // 水かき
+            poly([-0.16, 0.86, 0.16, 0.86, 0.00, 0.96], bill);
+            ell(0.16, 0.52, 0.62, 0.34, -0.10, feather, dark, 0.035);
+            poly([0.74, 0.42, 0.94, 0.16, 0.80, 0.52], feather);         // 上がった尾
+            line([-0.34, 0.42, -0.52, -0.14], 0.20, feather);            // 首
+            ell(-0.58, -0.28, 0.20, 0.19, 0, feather, dark, 0.035);
+            poly([-0.74, -0.30, -1.06, -0.22, -0.74, -0.14], bill);      // くちばし
+            eye(-0.56, -0.34, 0.05);
+            break;
+        }
+
+        // 白い獣。白一色で、尾が立っているのがシルマジムンの見た目
+        case 'シルマジムン': {
+            shade(0, 0.74);
+            const fur = '#f6f4ee', dark = '#a8a49a';
+            line([0.58, 0.40, 0.86, -0.18], 0.09, fur);                  // 立った尾
+            for (const lx of [-0.40, -0.14, 0.28, 0.52]) line([lx, 0.44, lx, 0.90], 0.10, dark);
+            ell(0.06, 0.28, 0.62, 0.28, 0, fur, dark, 0.035);
+            ell(-0.66, 0.10, 0.26, 0.24, 0, fur, dark, 0.035);
+            poly([-0.82, -0.08, -0.76, -0.42, -0.62, -0.10], fur);       // 耳
+            poly([-0.56, -0.10, -0.46, -0.40, -0.38, -0.06], fur);
+            poly([-0.86, 0.10, -1.10, 0.16, -0.86, 0.26], fur);          // 鼻づら
+            eye(-0.74, 0.04, 0.055);
+            break;
+        }
+
+        // 赤ん坊。**這っている**姿と、体に対して大きすぎる頭
+        case 'アカングヮーマジムン': {
+            shade(0.10, 0.68);
+            const skin = '#ecd0b6', dark = '#a98a6e';
+            line([0.10, 0.52, 0.00, 0.92], 0.12, skin);                  // 突いた腕
+            line([0.52, 0.54, 0.62, 0.92], 0.12, skin);                  // 後ろ足
+            ell(0.30, 0.46, 0.36, 0.24, -0.06, skin, dark, 0.035);       // 胴
+            ell(-0.34, 0.18, 0.40, 0.38, 0, skin, dark, 0.035);          // 頭
+            // 髪。**天辺だけ**にする。上半分を伏せると顔が消えて黒い塊になる
+            ctx.beginPath();
+            ctx.ellipse(-0.34 * s, 0.18 * s, 0.41 * s, 0.39 * s, 0,
+                        Math.PI * 1.14, Math.PI * 1.86);
+            ctx.closePath();
+            ctx.fillStyle = '#241d1a'; ctx.fill();
+            line([-0.32, -0.24, -0.28, -0.38], 0.035, '#241d1a');        // 一本だけ立った髪
+            ell(-0.68, 0.24, 0.07, 0.09, 0, skin, dark, 0.03);           // 耳
+            eye(-0.54, 0.20, 0.065);
+            eye(-0.16, 0.22, 0.065);
+            ctx.beginPath();                                             // 開いた口
+            ctx.ellipse(-0.35 * s, 0.42 * s, 0.09 * s, 0.06 * s, 0, 0, Math.PI * 2);
+            ctx.fillStyle = '#8f5f52'; ctx.fill();
+            break;
+        }
+
+        // しゃもじそのもの。柄と、飯粒の付いたへら
+        case 'ミシゲーマジムン': {
+            const wood = '#dcc294', dark = '#8d7648';
+            line([0.02, 0.30, 0.02, 1.02], 0.10, wood);                  // 柄
+            ell(0.02, 1.02, 0.09, 0.05, 0, wood);
+            ell(0.02, -0.22, 0.40, 0.58, 0, wood, dark, 0.035);          // へら
+            for (const p of [[-0.16, -0.52], [0.18, -0.44], [-0.04, -0.66], [0.22, -0.62]]) {
+                ell(p[0], p[1], 0.05, 0.035, 0.4, '#f4efe2');            // 飯粒
+            }
+            eye(-0.15, -0.14, 0.065);
+            eye(0.19, -0.14, 0.065);
+            ctx.beginPath();                                             // 口
+            ctx.arc(0.02 * s, 0.04 * s, 0.13 * s, 0.2, Math.PI - 0.2);
+            ctx.lineWidth = 0.035 * s; ctx.strokeStyle = '#6d5a34'; ctx.stroke();
+            line([-0.40, 0.02, -0.66, -0.14], 0.05, wood);               // 小さな腕
+            line([0.44, 0.02, 0.70, -0.14], 0.05, wood);
+            break;
+        }
+
+        // 木の精。**赤い髪**が唯一にして最大の見分けどころ
+        case 'キジムナー': {
+            const skin = '#dcae7c', dark = '#96703f';
+            line([-1.10, 0.72, 1.10, 0.66], 0.09, '#6d573d');            // 枝
+            line([-0.16, 0.34, -0.30, 0.70], 0.08, skin);                // 枝に垂らした脚
+            line([0.16, 0.34, 0.28, 0.70], 0.08, skin);
+            ell(0, 0.20, 0.26, 0.28, 0, skin, dark, 0.035);
+            line([-0.24, 0.10, -0.56, 0.28], 0.07, skin);                // 腕
+            line([0.24, 0.10, 0.56, 0.28], 0.07, skin);
+            ell(0, -0.30, 0.24, 0.24, 0, skin, dark, 0.035);
+            // 赤い髪。頭を包んで、外へ跳ねさせる
+            ell(0, -0.38, 0.34, 0.30, 0, '#c9401f');
+            for (const a of [-1.5, -1.0, -0.5, 0, 0.5, 1.0, 1.5]) {
+                line([Math.sin(a) * 0.30, -0.38 - Math.cos(a) * 0.26,
+                      Math.sin(a) * 0.52, -0.38 - Math.cos(a) * 0.46], 0.055, '#c9401f');
+            }
+            eye(-0.10, -0.28, 0.055);
+            eye(0.10, -0.28, 0.055);
+            break;
+        }
+
+        // 赤と黒の帯。名前の由来がこの模様なので、そこだけは正確に描く
+        case 'アカマター': {
+            shade(0.05, 0.80);
+            ctx.beginPath();
+            ctx.moveTo(0.98 * s, 0.86 * s);
+            ctx.bezierCurveTo(0.30 * s, 1.00 * s, 0.46 * s, 0.34 * s, -0.10 * s, 0.40 * s);
+            ctx.bezierCurveTo(-0.60 * s, 0.46 * s, -0.66 * s, 0.02 * s, -0.94 * s, 0.02 * s);
+            ctx.lineCap = 'butt';        // 丸めると帯どうしが溶けて縞に見えない
+            ctx.lineWidth = 0.30 * s; ctx.strokeStyle = '#a8322a'; ctx.stroke();
+            ctx.lineWidth = 0.30 * s; ctx.strokeStyle = '#241d1a';
+            ctx.setLineDash([0.11 * s, 0.20 * s]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.lineCap = 'round';
+            ell(-0.98, 0.00, 0.22, 0.15, -0.1, '#a8322a', '#5c1c16', 0.03);
+            line([-1.16, 0.04, -1.34, 0.10], 0.03, '#c94a3c');           // 舌
+            line([-1.34, 0.10, -1.42, 0.04], 0.03, '#c94a3c');
+            eye(-1.04, -0.05, 0.045);
+            break;
+        }
+
+        // 幽霊。**足を描かない**。裾を尖らせた白装束がそのまま「足が無い」になる
+        case 'ユーリー': {
+            ctx.fillStyle = 'rgba(190,214,228,.22)';
+            ctx.beginPath();
+            ctx.ellipse(0, 0.20 * s, 0.72 * s, 1.02 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+            poly([-0.40, 0.10, 0.40, 0.10, 0.16, 1.06, -0.02, 0.80, -0.20, 1.06],
+                 '#e4ebef', '#9fb6c4', 0.03);
+            ell(0, -0.20, 0.26, 0.28, 0, '#e8eef2', '#9fb6c4', 0.03);
+            // 長い黒髪。顔の両脇に垂らす
+            poly([-0.26, -0.30, -0.30, 0.34, -0.14, 0.30, -0.12, -0.30], '#1d1a1d');
+            poly([0.26, -0.30, 0.30, 0.34, 0.14, 0.30, 0.12, -0.30], '#1d1a1d');
+            ctx.beginPath();
+            ctx.ellipse(0, -0.24 * s, 0.27 * s, 0.29 * s, 0, Math.PI, Math.PI * 2);
+            ctx.fillStyle = '#1d1a1d'; ctx.fill();
+            line([-0.36, 0.16, -0.62, 0.34], 0.06, '#e4ebef');           // 前へ垂らした手
+            line([0.36, 0.16, 0.62, 0.34], 0.06, '#e4ebef');
+            eye(-0.10, -0.18, 0.045);
+            eye(0.10, -0.18, 0.045);
+            break;
+        }
+
+        // 火の玉。尾を引いて流れていくところを描く
+        case 'ヒーダマ': {
+            // 尾。細くなる三角を2枚重ねて、芯の橙と外の暈しにする
+            poly([0.30, -0.34, 1.34, 0.06, 0.30, 0.34], 'rgba(255,138,60,.22)');
+            poly([0.28, -0.16, 1.02, 0.06, 0.28, 0.24], 'rgba(255,170,80,.38)');
+            ell(-0.20, 0.02, 0.70, 0.70, 0, 'rgba(255,138,60,.14)');
+            ell(-0.20, 0.02, 0.52, 0.52, 0, 'rgba(255,160,70,.26)');
+            ell(-0.20, 0.02, 0.36, 0.36, 0, 'rgba(255,196,110,.55)');
+            ell(-0.20, 0.02, 0.22, 0.22, 0, '#ffe6a8');
+            ell(-0.26, -0.04, 0.10, 0.10, 0, '#fffaf0');
+            break;
+        }
 
         default:
             found = false;
