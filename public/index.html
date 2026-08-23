@@ -215,6 +215,7 @@
   #zukan .zukan-prog-text { font-size:12px; margin-bottom:5px; opacity:.85; }
   #zukan .zukan-prog-bar { height:4px; background:rgba(246,243,234,.18);
     border-radius:2px; overflow:hidden; }
+  #zukan .zukan-prog-fill.maji { background:#7fb6e8; }
   #zukan .zukan-prog-fill { height:100%; background:var(--accent);
     width:0%; transition:width .3s; }
   #zukan .zukan-tabs { display:flex;
@@ -282,8 +283,11 @@
   }
 
   /* ---- ハザード ---- */
-  /* 右上はボタン列(#tools)が使う。その下へ置く(実測でボタン3つ＋隙間＝113px) */
-  #haz { display:none; right:14px; top:141px; width:236px; }
+  /* 右上はボタン列(#tools)が使う。その下へ置く。
+     **ボタンを足したらここも直す。** 夜(N)を足したとき、3つぶんの 141px の
+     ままにしていて、想定区域のパネルが4つ目のボタンに重なって押せなくなった
+     (実測で #tools の下端 175px に対しパネルの上端 141px) */
+  #haz { display:none; right:14px; top:189px; width:236px; }
   #haz.on { display:block; }
   #haz .hz-head { display:flex; justify-content:space-between; align-items:baseline;
     gap:8px; margin-bottom:7px; }
@@ -505,6 +509,7 @@
     <div class="row"><span class="k">この一帯</span><span class="v" id="pop">—</span></div>
     <div class="row"><span class="k">いきもの図鑑</span><span class="v" id="creacount">0 / 0 種</span></div>
     <div class="row"><span class="k">釣った数</span><span class="v" id="fishcount">0 匹</span></div>
+    <div class="row" id="maji-row" style="display:none"><span class="k">マジムン</span><span class="v" id="majicount">0 / 0 種</span></div>
     <div class="row" id="purse-row" style="display:none"><span class="k">財布</span><span class="v" id="purse">0 円</span></div>
     <div class="row"><span class="k">経過</span><span class="v" id="time">0:00</span></div>
   </div>
@@ -522,7 +527,8 @@
     マウス（効かなければドラッグ）で見回す ／ <kbd>Esc</kbd> でポーズ<br>
     <b>光の柱</b>に近づくとシーサーを保護できる ／ <kbd>F</kbd> 水辺で<b>釣り</b>・虫や生き物を<b>図鑑に載せる</b><br>
     工事現場の<b>ショベル</b>に <kbd>E</kbd> で乗る（<kbd>A</kbd><kbd>D</kbd> 旋回 ／ <kbd>W</kbd><kbd>S</kbd> ブーム ／ <kbd>Space</kbd> で掘る）<br>
-    <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b>
+    <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b><br>
+    <kbd>N</kbd> <b>夜（マジムンの刻）</b>／ マジムンはまっすぐしか進まない。<b>石敢當</b>の立つ突き当りで砕ける
   </div>
 
   <!-- ハザード。想定区域を出しているあいだ、出典と但し書きを常に添える。
@@ -554,6 +560,7 @@
     <button id="btn-zukan" class="panel tool">図鑑 <kbd>Z</kbd></button>
     <button id="btn-haz" class="panel tool">想定区域 <kbd>H</kbd></button>
     <button id="btn-air" class="panel tool">空 <kbd>P</kbd></button>
+    <button id="btn-yoru" class="panel tool">夜 <kbd>N</kbd></button>
   </div>
 
   <!-- バスの乗降 -->
@@ -617,7 +624,7 @@
   <div class="zukan-box">
     <div class="zukan-header">
       <div class="zukan-header-top">
-        <h2 class="zukan-title">いきもの図鑑</h2>
+        <h2 class="zukan-title">図鑑</h2>
         <button class="zukan-close" aria-label="閉じる">✕</button>
       </div>
       <!-- 「さかな／いきもの」で分けていたのをやめ、住みかで分ける。
@@ -627,17 +634,23 @@
           <div id="zukan-prog-all-text" class="zukan-prog-text">ぜんぶ 0 / 0 種</div>
           <div class="zukan-prog-bar"><div id="zukan-prog-all-fill" class="zukan-prog-fill"></div></div>
         </div>
+        <div class="zukan-progress">
+          <div id="zukan-prog-maji-text" class="zukan-prog-text">マジムン 0 / 0 種</div>
+          <div class="zukan-prog-bar"><div id="zukan-prog-maji-fill" class="zukan-prog-fill maji"></div></div>
+        </div>
       </div>
     </div>
 
     <div class="zukan-tabs">
       <button id="zukan-tab-water" class="zukan-tab active">水辺</button>
       <button id="zukan-tab-land" class="zukan-tab">陸</button>
+      <button id="zukan-tab-maji" class="zukan-tab">マジムン</button>
     </div>
 
     <div class="zukan-content">
       <div id="zukan-pane-water" class="zukan-pane active"></div>
       <div id="zukan-pane-land" class="zukan-pane"></div>
+      <div id="zukan-pane-maji" class="zukan-pane"></div>
     </div>
   </div>
 </div>
