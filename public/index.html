@@ -282,8 +282,8 @@
   }
 
   /* ---- ハザード ---- */
-  /* 右上はボタン列(#tools)が使う。その下へ置く(実測でボタン3つ＋隙間＝113px) */
-  #haz { display:none; right:14px; top:141px; width:236px; }
+  /* 右上はボタン列(#tools)が使う。その下へ置く(ボタン4つ＋隙間＝実測で見直す) */
+  #haz { display:none; right:14px; top:183px; width:236px; }
   #haz.on { display:block; }
   #haz .hz-head { display:flex; justify-content:space-between; align-items:baseline;
     gap:8px; margin-bottom:7px; }
@@ -494,6 +494,51 @@
       right:calc(148px + env(safe-area-inset-right)); }
     #toast { top:62%; }
   }
+
+  /* ---- 箱庭ビュー ---- */
+  /* 参考: 箱庭の地図帳のような紙の色。歩くときの HUD はすべて隠す */
+  body.dio #hud > *:not(#dio) { display:none !important; }
+  body.dio { background:#f1ece0; }
+  #dio { display:none; }
+  body.dio #dio { display:block; }
+  #dio .dio-card, #dio .dio-bar { position:absolute; pointer-events:auto;
+    background:rgba(251,248,240,.94); color:#2c3a33; border:1px solid #d9d1bd;
+    border-radius:12px; box-shadow:0 6px 24px rgba(60,50,30,.12);
+    font-family:"Hiragino Mincho ProN","Yu Mincho",serif; }
+  #dio .dio-card { top:16px; left:16px; width:232px; padding:14px 16px 12px; }
+  #dio .dio-kicker { font:700 10px/1 ui-monospace,monospace; letter-spacing:.18em; color:#b0563a; }
+  #dio h2 { margin:6px 0 2px; font-size:28px; font-weight:600; letter-spacing:.02em; }
+  #dio .dio-sub { font-size:12px; font-style:italic; opacity:.75; margin-bottom:10px; }
+  #dio .dio-row { display:flex; justify-content:space-between; font-size:12.5px;
+    border-top:1px dashed #d9d1bd; padding:6px 0; }
+  #dio .dio-row b { font-variant-numeric:tabular-nums; }
+  #dio .dio-src { font:10px/1.4 ui-monospace,monospace; opacity:.6; }
+  #dio .dio-note { font-size:11px; line-height:1.6; opacity:.72; margin-top:8px;
+    border-top:1px solid #d9d1bd; padding-top:8px; }
+  #dio .dio-bar { left:50%; transform:translateX(-50%); bottom:18px; display:flex;
+    gap:2px; padding:5px; flex-wrap:wrap; justify-content:center; width:max-content; max-width:94vw; }
+  #dio .dio-bar button { font:600 12.5px "Hiragino Sans",sans-serif; color:#2c3a33;
+    background:transparent; border:0; border-radius:8px; padding:8px 10px; cursor:pointer;
+    white-space:nowrap; }
+  #dio .dio-bar button.on { background:#2f5b4a; color:#fbf8f0; }
+  #dio .dio-bar .sep { width:1px; background:#d9d1bd; margin:4px 3px; }
+  #dio-north { position:absolute; top:20px; right:20px; width:44px; height:44px;
+    border-radius:50%; background:rgba(251,248,240,.94); border:1px solid #d9d1bd;
+    font:700 11px serif; color:#b0563a; text-align:center; line-height:1; }
+  /* 針ごと回す。N の字は針の先に付けてあるので、北の方角に字が来る */
+  #dio-north::before { content:""; position:absolute; top:13px; left:50%; margin-left:-4px;
+    border:4px solid transparent; border-bottom:12px solid #b0563a; border-top:0; }
+  #dio-north::after { content:""; position:absolute; top:25px; left:50%; margin-left:-4px;
+    border:4px solid transparent; border-top:12px solid #c9c0aa; border-bottom:0; }
+  #dio-north span { position:absolute; top:2px; left:0; right:0; }
+  #dio .dio-hint { position:absolute; bottom:72px; left:50%; transform:translateX(-50%);
+    font:italic 12px serif; color:#5c6660; white-space:nowrap; }
+  @media (max-width: 700px) {
+    #dio .dio-card { width:auto; right:16px; padding:10px 12px; }
+    #dio h2 { font-size:21px; }
+    #dio .dio-note, #dio .dio-hint { display:none; }   /* 指の操作は見れば分かる */
+    #dio-north { top:auto; bottom:118px; right:16px; }
+  }
 </style>
 </head>
 <body>
@@ -522,7 +567,7 @@
     マウス（効かなければドラッグ）で見回す ／ <kbd>Esc</kbd> でポーズ<br>
     <b>光の柱</b>に近づくとシーサーを保護できる ／ <kbd>F</kbd> 水辺で<b>釣り</b>・虫や生き物を<b>図鑑に載せる</b><br>
     工事現場の<b>ショベル</b>に <kbd>E</kbd> で乗る（<kbd>A</kbd><kbd>D</kbd> 旋回 ／ <kbd>W</kbd><kbd>S</kbd> ブーム ／ <kbd>Space</kbd> で掘る）<br>
-    <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b>
+    <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b>／ <kbd>M</kbd> <b>箱庭</b>
   </div>
 
   <!-- ハザード。想定区域を出しているあいだ、出典と但し書きを常に添える。
@@ -550,7 +595,35 @@
   <!-- 図鑑を開くボタン。#hud は pointer-events:none なので、押せるよう戻す -->
   <!-- 画面のボタン。**キーだけの機能を作らない**ための置き場。
        スマホには H も P も無いので、ここに口を出す -->
+
+  <!-- 箱庭ビュー([M])。いる所のまわりを切り出して模型のように見下ろす -->
+  <div id="dio">
+    <div class="dio-card">
+      <div class="dio-kicker">箱庭 · NAHA</div>
+      <h2 id="dio-title">那覇のまち</h2>
+      <div class="dio-sub" id="dio-sub"></div>
+      <div class="dio-row"><span>建物 <span class="dio-src">PLATEAU</span></span><b id="dio-n-bldg">—</b></div>
+      <div class="dio-row"><span>いちばん高い建物</span><b id="dio-n-tall">—</b></div>
+      <div class="dio-row"><span>地面の標高 <span class="dio-src">PLATEAU DEM</span></span><b id="dio-n-elev">—</b></div>
+      <div class="dio-note">建物・地形は国交省 PLATEAU を加工、道・公園・水辺は © OpenStreetMap。
+        人・車・木の位置と、縁の地層の断面は<b>絵として置いたもの</b>です。</div>
+    </div>
+    <div id="dio-north"><span>N</span></div>
+    <div class="dio-hint">ドラッグで回す · ホイール／ピンチで寄る · M か Esc で歩きに戻る</div>
+    <div class="dio-bar">
+      <button data-view="cinematic">シネマティック</button>
+      <button data-view="iso">ななめ</button>
+      <button data-view="low">低め</button>
+      <button data-view="top">真上</button>
+      <span class="sep"></span>
+      <button data-size="200" class="on">200m</button>
+      <button data-size="400">400m</button>
+      <span class="sep"></span>
+      <button id="dio-close">歩きに戻る</button>
+    </div>
+  </div>
   <div id="tools">
+    <button id="btn-dio" class="panel tool">箱庭 <kbd>M</kbd></button>
     <button id="btn-zukan" class="panel tool">図鑑 <kbd>Z</kbd></button>
     <button id="btn-haz" class="panel tool">想定区域 <kbd>H</kbd></button>
     <button id="btn-air" class="panel tool">空 <kbd>P</kbd></button>

@@ -1,6 +1,7 @@
 // 城東小あるき — PLATEAU那覇の実測データを歩く
 // world.json: tools/build_world.py が CityGML(建物LOD1)+DEM(地形) から生成
 import * as THREE from './lib/three.module.js';
+import { createDiorama, patchBuildingMaterial } from './diorama.js';
 
 const EYE = 1.62;          // 目線の高さ(m)
 const WALK = 4.6, RUN = 9.4;
@@ -276,26 +277,175 @@ scene.add(sun, sun.target);
 // ---------------------------------------------------------------- 質感
 const MAXANISO = renderer.capabilities.getMaxAnisotropy();
 
-/** ビルのファサード。1枚 = 横16m × 縦12.8m(3.2m階高×4層)。 */
-const TILE_W = 16, TILE_H = 12.8;
-function facadeTexture() {
+// 絵本のような質感にする(参考: 箱庭の地図帳の「描いた」質感)。
+// 写真ではなく、線と面で描いた窓・庇・花ブロック・瓦の目地を canvas に描く。
+// 乱数は使わない(タイルを読み直すたびに模様が変わらないように)。
+const hash01 = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const canvasTex = (w, h, draw, srgb = false) => {
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
-  const CW = 32, CH = 64;                    // 1窓 = 2m × 3.2m
-  for (let row = 0; row < 4; row++) {
-    for (let k = 0; k < 8; k++) {
-      g.fillStyle = `rgba(46,54,60,${0.26 + Math.random() * 0.34})`;   // 窓
-      g.fillRect(k * CW + 7, row * CH + 13, CW - 14, CH - 33);
-    }
-    g.fillStyle = 'rgba(0,0,0,.10)';                                    // 床スラブの陰
-    g.fillRect(0, row * CH + CH - 6, 256, 3);
-  }
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'));
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = MAXANISO;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
+};
+
+/** ビルのファサード。1枚 = 横16m × 縦12.8m(3.2m階高×4層)。 */
+const TILE_W = 16, TILE_H = 12.8;
+function facadeTexture() {
+  return canvasTex(256, 256, (g) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+    const CW = 32, CH = 64;                    // 1窓 = 2m × 3.2m
+    for (let row = 0; row < 4; row++) {
+      const y0 = row * CH;
+      // 床スラブの帯(庇のように少し出ている)と、その下の陰
+      g.fillStyle = 'rgba(0,0,0,.06)'; g.fillRect(0, y0 + CH - 9, 256, 9);
+      g.fillStyle = 'rgba(0,0,0,.16)'; g.fillRect(0, y0 + CH - 1, 256, 1);
+      g.fillStyle = 'rgba(0,0,0,.20)'; g.fillRect(0, y0 + 9, 256, 3);   // 庇の落とす陰
+      for (let k = 0; k < 8; k++) {
+        const lit = hash01(row * 8 + k);
+        const x = k * CW + 6, y = y0 + 14, w = CW - 12, h = CH - 32;
+        // ガラス(空を映す青灰色。たまに明るい)
+        g.fillStyle = lit > 0.85 ? '#c9d8de' : `rgb(${86 + lit * 30},${104 + lit * 30},${118 + lit * 24})`;
+        g.fillRect(x, y, w, h);
+        // サッシの枠と中桟
+        g.strokeStyle = 'rgba(60,64,66,.85)'; g.lineWidth = 1.2;
+        g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+        g.beginPath(); g.moveTo(x + w / 2, y); g.lineTo(x + w / 2, y + h); g.stroke();
+        // 映り込みの斜め線(描いた質感)
+        g.strokeStyle = 'rgba(255,255,255,.35)';
+        g.beginPath(); g.moveTo(x + 3, y + h - 4); g.lineTo(x + w / 2 - 2, y + 4); g.stroke();
+      }
+    }
+  });
+}
+
+/** 民家のファサード。1枚 = 横9m × 縦6m(3m×2層)。庇・アルミサッシ・花ブロック。 */
+const HOUSE_W = 9, HOUSE_H = 6;
+function houseTexture() {
+  return canvasTex(256, 256, (g) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+    const FH = 128;                             // 1層 = 3m = 128px
+    for (let row = 0; row < 2; row++) {
+      const y0 = row * FH;
+      // コンクリの庇(沖縄の家の、日差しよけの出っ張り)と、その陰
+      g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(0, y0 + 18, 256, 6);
+      g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(0, y0 + 24, 256, 10);
+      // 掃き出し窓(2枚引き)
+      const x = 20 + row * 10, y = y0 + 40, w = 120, h = 74;
+      g.fillStyle = '#7c93a0'; g.fillRect(x, y, w, h);
+      g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x, y, w, h / 3);
+      g.strokeStyle = '#8f969a'; g.lineWidth = 3; g.strokeRect(x, y, w, h);
+      g.beginPath(); g.moveTo(x + w / 2, y); g.lineTo(x + w / 2, y + h); g.stroke();
+      // 花ブロック(穴あきブロックの壁。風を通す)。上の階だけ
+      if (row === 0) {
+        const bx = 166, by = y0 + 44, n = 4, sz = 18;
+        for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+          const px = bx + a * sz, py = by + b * sz;
+          g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(px, py, sz, sz);
+          g.fillStyle = 'rgba(40,40,40,.45)';
+          g.beginPath(); g.arc(px + sz / 2, py + sz / 2, sz * 0.32, 0, Math.PI * 2); g.fill();
+          g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; g.strokeRect(px + 0.5, py + 0.5, sz - 1, sz - 1);
+        }
+      } else {
+        // 下の階は玄関の扉
+        g.fillStyle = '#8a6d55'; g.fillRect(182, y0 + 50, 40, 78);
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(214, y0 + 88, 4, 6);
+      }
+      // 雨だれ(古いコンクリの筋)
+      for (let k = 0; k < 6; k++) {
+        const sx = 8 + hash01(row * 6 + k + 40) * 240;
+        g.fillStyle = 'rgba(70,60,50,.07)';
+        g.fillRect(sx, y0 + 34, 3, 30 + hash01(k + 9) * 40);
+      }
+    }
+  });
+}
+
+/** 平屋根。1枚 = 8m 角。打ちっぱなしの目地と雨の染み。 */
+function flatRoofTexture() {
+  return canvasTex(128, 128, (g) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 128, 128);
+    for (let k = 0; k < 14; k++) {
+      g.fillStyle = `rgba(80,76,68,${0.03 + hash01(k) * 0.05})`;
+      g.beginPath();
+      g.ellipse(hash01(k + 3) * 128, hash01(k + 7) * 128, 8 + hash01(k + 1) * 22,
+        6 + hash01(k + 2) * 14, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(0,0,0,.12)'; g.lineWidth = 1;
+    for (let k = 0; k <= 128; k += 32) {
+      g.beginPath(); g.moveTo(k + 0.5, 0); g.lineTo(k + 0.5, 128); g.stroke();
+      g.beginPath(); g.moveTo(0, k + 0.5); g.lineTo(128, k + 0.5); g.stroke();
+    }
+  });
+}
+
+/** 赤瓦。1枚 = 2m 角。赤い瓦と白い漆喰の目地(沖縄の赤瓦屋根の顔)。 */
+function redTileTexture() {
+  return canvasTex(128, 128, (g) => {
+    g.fillStyle = '#c4573a'; g.fillRect(0, 0, 128, 128);
+    for (let r = 0; r < 4; r++) {
+      const y = r * 32;
+      // 瓦1段ぶんの陰影(丸瓦のふくらみ)
+      const grd = g.createLinearGradient(0, y, 0, y + 32);
+      grd.addColorStop(0, 'rgba(255,190,150,.25)');
+      grd.addColorStop(0.7, 'rgba(0,0,0,0)');
+      grd.addColorStop(1, 'rgba(60,10,0,.28)');
+      g.fillStyle = grd; g.fillRect(0, y, 128, 32);
+      // 漆喰の目地
+      g.fillStyle = '#efe9dc'; g.fillRect(0, y + 28, 128, 4);
+      for (let k = 0; k < 4; k++) {
+        const x = k * 32 + (r % 2) * 16;
+        g.fillStyle = 'rgba(80,20,10,.22)'; g.fillRect(x, y + 2, 2, 26);
+      }
+    }
+  }, true);
+}
+
+// 建物のマテリアルは全タイルで共有する(タイルごとに作るとシェーダの準備が毎回走る)。
+// タイルを捨てるときの disposeTree は userData.shared を見て飛ばす
+let BLDG_MATS = null, BLDG_DEPTH = null, BLDG_LINE = null, TANK_MAT = null, TANK_GEO = null;
+const sharedMat = (m) => { patchBuildingMaterial(m).userData.shared = true; return m; };
+function buildingMaterials() {
+  if (BLDG_MATS) return BLDG_MATS;
+  // 面を少し奥へずらす。線画は面とまったく同じ位置にあるので、ずらさないと
+  // 深度が同点になって線が面に埋もれる(実測でほぼ1本も見えなかった)
+  for (const m of (BLDG_MATS = [
+    sharedMat(new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture() })),
+    sharedMat(new THREE.MeshLambertMaterial({ vertexColors: true, map: houseTexture() })),
+    sharedMat(new THREE.MeshLambertMaterial({ vertexColors: true, map: flatRoofTexture() })),
+    sharedMat(new THREE.MeshLambertMaterial({ map: redTileTexture() })),
+  ])) {
+    m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
+  }
+  return BLDG_MATS;
+}
+
+/** 屋上の給水タンク: 台(灰)＋横置きの円筒(白)。原点 = 台の底の中心。 */
+function tankGeometry() {
+  if (TANK_GEO) return TANK_GEO;
+  const parts = [
+    [new THREE.BoxGeometry(1.5, 0.45, 0.9).translate(0, 0.225, 0), 0x8e9190],
+    [new THREE.CylinderGeometry(0.55, 0.55, 1.6, 14).rotateZ(Math.PI / 2).translate(0, 1.0, 0), 0xe9ecea],
+    [new THREE.CylinderGeometry(0.16, 0.16, 0.16, 8).translate(0.35, 1.62, 0), 0x4f8fb8],
+  ];
+  const P = [], N = [], C = [];
+  const col = new THREE.Color();
+  for (const [g0, hex] of parts) {
+    const g = g0.index ? g0.toNonIndexed() : g0;
+    col.setHex(hex);
+    P.push(...g.attributes.position.array);
+    N.push(...g.attributes.normal.array);
+    for (let i = 0; i < g.attributes.position.count; i++) C.push(col.r, col.g, col.b);
+  }
+  TANK_GEO = new THREE.BufferGeometry();
+  TANK_GEO.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  TANK_GEO.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  TANK_GEO.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  return TANK_GEO;
 }
 
 // ------------------------------------------------ 当たり判定の空間ハッシュ
@@ -610,11 +760,20 @@ const bstore = [];               // 当たり判定用 {ring:[x,z,...], minx,max
 
 /** タイル t の建物を1つの BufferGeometry に詰めて建てる。 */
 function addBuildings(t) {
-  // 壁と屋根は別マテリアルにしたいので、頂点を2群に分けてから連結する
-  const WV = [], WC = [], WU = [], RV = [], RC = [], RU = [];
+  // 質感ごとに頂点を4群(ビルの壁・民家の壁・平屋根・赤瓦)に分けてから連結する。
+  // k = 頂点ごとの「その建物の重心」。箱庭ビューで箱の外の建物を丸ごと捨てるのに使う
+  const bucket = () => ({ v: [], c: [], u: [], k: [] });
+  const BK = [bucket(), bucket(), bucket(), bucket()];   // 0壁 1民家壁 2平屋根 3赤瓦
   const wall = new THREE.Color(), roof = new THREE.Color();
-  const pushW = (x, y, z, u, v) => { WV.push(x, y, z); WC.push(wall.r, wall.g, wall.b); WU.push(u, v); };
-  const pushR = (x, y, z) => { RV.push(x, y, z); RC.push(roof.r, roof.g, roof.b); RU.push(x / 8, z / 8); };
+  let ctrX = 0, ctrZ = 0;
+  const push = (bk, col, x, y, z, u, v) => {
+    bk.v.push(x, y, z); bk.c.push(col.r, col.g, col.b); bk.u.push(u, v); bk.k.push(ctrX, ctrZ);
+  };
+  // 輪郭線(絵本の線画)。屋根の縁と、角の縦の線
+  const LV = [], LK = [];
+  const line = (x0, y0, z0, x1, y1, z1) => { LV.push(x0, y0, z0, x1, y1, z1); LK.push(ctrX, ctrZ, ctrX, ctrZ); };
+  // 屋上の給水タンク(沖縄の住宅の屋上の顔)
+  const tanks = [];
 
   // 駅の位置を含む建物は、この後ホーム・階段を自前で建てるので除く。
   // PLATEAU の駅舎は中身のない箱なので、残すとホームが壁の中に閉じ込められる。
@@ -670,28 +829,68 @@ function addBuildings(t) {
 
     // 沖縄のRC造をイメージした白〜生成りの外壁。棟ごとに少し振る
     const tone = (Math.sin(minx * 0.37 + minz * 0.71) * 0.5 + 0.5);
-    wall.setHSL(0.09 + tone * 0.05, 0.10 + tone * 0.10, 0.56 + tone * 0.16);
+    wall.setHSL(0.09 + tone * 0.05, 0.10 + tone * 0.10, 0.62 + tone * 0.16);
     // 低層の一部は赤瓦屋根に(俯瞰したときの沖縄らしさ)
     const tile = Math.sin(minx * 1.13 - minz * 0.61) * 0.5 + 0.5;
-    if (b.h < 9.5 && tile < 0.38) roof.setHSL(0.045, 0.44, 0.36 + tile * 0.18);
-    else roof.copy(wall).multiplyScalar(0.74);
+    const house = b.h < 9.5;
+    const red = house && tile < 0.38;
+    if (red) roof.setHSL(0.03, 0.55, 0.50 + tile * 0.16);
+    else roof.copy(wall).multiplyScalar(0.86);
+    ctrX = (minx + maxx) / 2; ctrZ = (minz + maxz) / 2;
 
     // 側面: 稜線 i→i+1 の外向き法線は (dz, 0, -dx)。
     // UV は横=外周の累積距離、縦=その建物の地面からの高さ(階が揃うように)
+    const WB = house ? BK[1] : BK[0];
+    const TW = house ? HOUSE_W : TILE_W, TH = house ? HOUSE_H : TILE_H;
     let u = 0;
-    const vLo = (base - b.b) / TILE_H, vHi = (top - b.b) / TILE_H;
+    const vLo = (base - b.b) / TH, vHi = (top - b.b) / TH;
     for (let i = 0; i < m; i++) {
       const p = ring[i], q = ring[(i + 1) % m];
-      const u0 = u, u1 = u + Math.hypot(q.x - p.x, q.y - p.y) / TILE_W;
+      const u0 = u, u1 = u + Math.hypot(q.x - p.x, q.y - p.y) / TW;
       u = u1;
       const A = [p.x, base, p.y, u0, vLo], B = [q.x, base, q.y, u1, vLo];
       const Cc = [q.x, top, q.y, u1, vHi], D = [p.x, top, p.y, u0, vHi];
-      for (const v of [A, Cc, B]) pushW(...v);
-      for (const v of [A, D, Cc]) pushW(...v);
+      for (const v of [A, Cc, B]) push(WB, wall, ...v);
+      for (const v of [A, D, Cc]) push(WB, wall, ...v);
+      // 線画: 屋根の縁と、曲がり角(20°以上)の縦線
+      line(p.x, top, p.y, q.x, top, q.y);
+      const o = ring[(i + m - 1) % m];
+      const a1 = Math.atan2(p.y - o.y, p.x - o.x), a2 = Math.atan2(q.y - p.y, q.x - p.x);
+      let turn = Math.abs(a2 - a1); if (turn > Math.PI) turn = 2 * Math.PI - turn;
+      if (turn > 0.35) line(p.x, Math.max(base, gc - 0.3), p.y, p.x, top, p.y);
     }
-    // 屋根: CCW のまま貼ると法線が下を向くので三角形を反転する
-    for (const [a, bb, cc] of THREE.ShapeUtils.triangulateShape(ring, [])) {
-      for (const k of [cc, bb, a]) pushR(ring[k].x, top, ring[k].y);
+    // 屋根: CCW のまま貼ると法線が下を向くので三角形を反転する。
+    // 赤瓦は、小さく凸に近い家なら重心へ向けて寄棟に起こす(凹んだ家は平らのまま)
+    const tris = THREE.ShapeUtils.triangulateShape(ring, []);
+    const RB = red ? BK[3] : BK[2];
+    let cx = 0, cz = 0;
+    for (const q of ring) { cx += q.x; cz += q.y; }
+    cx /= m; cz /= m;
+    const hip = red && m <= 8 && inRing(ring, cx, cz) &&
+      ring.every((q, i) => {               // 凸か(外積の符号がそろう)
+        const r = ring[(i + 1) % m], w = ring[(i + 2) % m];
+        return (r.x - q.x) * (w.y - r.y) - (r.y - q.y) * (w.x - r.x) >= -1e-6;
+      });
+    if (hip) {
+      const rise = Math.min(1.6, Math.min(maxx - minx, maxz - minz) * 0.22);
+      for (let i = 0; i < m; i++) {
+        const p = ring[i], q = ring[(i + 1) % m];
+        // 反時計回りの輪なので、上から見て時計回り(=上向き法線)に並べる
+        push(RB, roof, q.x, top, q.y, q.x / 2, q.y / 2);
+        push(RB, roof, p.x, top, p.y, p.x / 2, p.y / 2);
+        push(RB, roof, cx, top + rise, cz, cx / 2, cz / 2);
+        line(p.x, top, p.y, cx, top + rise, cz);
+      }
+    } else {
+      const s = red ? 2 : 8;
+      for (const [a, bb, cc] of tris) {
+        for (const k of [cc, bb, a]) push(RB, roof, ring[k].x, top, ring[k].y, ring[k].x / s, ring[k].y / s);
+      }
+      // 平屋根の民家には給水タンクを載せる(半分くらい。置き場所は重心のそば)
+      if (house && !red && tile > 0.5 && (maxx - minx) > 5 && (maxz - minz) > 5 &&
+          inRing(ring, cx, cz)) {
+        tanks.push(cx + (tile - 0.75) * 2, top, cz + (tone - 0.5) * 2, tone * Math.PI);
+      }
     }
 
     // 当たり判定用の登録
@@ -700,22 +899,50 @@ function addBuildings(t) {
     hashInsert(bmap, rec);
   }
 
+  const cat = (key) => [].concat(...BK.map((bk) => bk[key]));
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(WV.concat(RV), 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(WC.concat(RC), 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(WU.concat(RU), 2));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(cat('v'), 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(cat('c'), 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(cat('u'), 2));
+  geo.setAttribute('ctr', new THREE.Float32BufferAttribute(cat('k'), 2));
   geo.computeVertexNormals();
-  const nWall = WV.length / 3;
-  geo.addGroup(0, nWall, 0);
-  geo.addGroup(nWall, RV.length / 3, 1);
-  const mesh = new THREE.Mesh(geo, [
-    new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture() }),
-    new THREE.MeshLambertMaterial({ vertexColors: true }),
-  ]);
+  let off = 0;
+  BK.forEach((bk, gi) => { const n = bk.v.length / 3; geo.addGroup(off, n, gi); off += n; });
+  const mesh = new THREE.Mesh(geo, buildingMaterials());
+  // 影も同じ判定で捨てる(箱の外の建物が箱の中へ影を落とさないように)
+  mesh.customDepthMaterial = BLDG_DEPTH ??= sharedMat(
+    new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
   mesh.castShadow = mesh.receiveShadow = true;
   t.group.add(mesh);
+
+  // 線画。線は1本1ドローコール(タイルごとに1回)
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(LV, 3));
+  lg.setAttribute('ctr', new THREE.Float32BufferAttribute(LK, 2));
+  const lines = new THREE.LineSegments(lg, BLDG_LINE ??= sharedMat(
+    new THREE.LineBasicMaterial({ color: 0x4a4038, transparent: true, opacity: 0.7 })));
+  t.group.add(lines);
+
+  // 給水タンク(InstancedMesh 1枚)
+  if (tanks.length) {
+    const n = tanks.length / 4;
+    const im = new THREE.InstancedMesh(tankGeometry(), TANK_MAT ??= sharedMat(
+      new THREE.MeshLambertMaterial({ vertexColors: true })), n);
+    const ctr = new Float32Array(n * 2);
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < n; i++) {
+      const [x, y, z, r] = tanks.slice(i * 4, i * 4 + 4);
+      M.compose(new THREE.Vector3(x, y, z), Q.setFromAxisAngle(Y, r), new THREE.Vector3(1, 1, 1));
+      im.setMatrixAt(i, M);
+      ctr[i * 2] = x; ctr[i * 2 + 1] = z;
+    }
+    im.geometry = im.geometry.clone();
+    im.geometry.setAttribute('ctr', new THREE.InstancedBufferAttribute(ctr, 2));
+    im.castShadow = true;
+    t.group.add(im);
+  }
   console.log(`[${t.key}] 建物 ${t.data.buildings.length} 棟(駅舎 ${skipped} 棟は除外) / ` +
-    `壁 ${nWall} + 屋根 ${RV.length / 3} 頂点`);
+    `頂点 ${off} / 線 ${LV.length / 6} / 給水タンク ${tanks.length / 4}`);
 }
 
 /** (x,z) が建物の壁から r 以内(または内部)か。r を広げれば「開けた場所」判定になる。 */
@@ -740,6 +967,8 @@ function disposeTree(obj) {
     const m = o.material;
     if (!m) return;
     for (const one of Array.isArray(m) ? m : [m]) {
+      // 全タイルで使い回すマテリアル(建物など)は捨てない
+      if (one.userData?.shared) continue;
       one.map?.dispose?.();
       one.dispose?.();
     }
@@ -5388,6 +5617,7 @@ addEventListener('blur', () => { keys.clear(); jumpUp(); });
 // ロックが取れていればマウス移動で、取れなければ左ドラッグで視点を回す。
 const overlay = $('overlay');
 let started = false, dragging = false;
+let dio = null;                  // 箱庭ビュー(下の「箱庭」の節で作る)
 const locked = () => document.pointerLockElement === renderer.domElement;
 
 // ------------------------------------------------------------ 歩きだす場所
@@ -5506,6 +5736,7 @@ function start() {
   }
 }
 function pause() {
+  dio?.exit();
   started = false;
   keys.clear();
   stick = null; look = null; stickShow(false);   // 触っていた指の状態も捨てる
@@ -5524,7 +5755,7 @@ addEventListener('visibilitychange', () => { if (document.hidden && started) pau
 renderer.domElement.addEventListener('mousedown', () => { if (started) dragging = true; });
 addEventListener('mouseup', () => { dragging = false; });
 addEventListener('mousemove', (e) => {
-  if (!started || (!locked() && !dragging)) return;
+  if (!started || (!locked() && !dragging) || dio?.isOn()) return;
   player.yaw -= e.movementX * 0.0022;
   player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - e.movementY * 0.0022));
 });
@@ -5582,7 +5813,7 @@ function stickShow(on, cx, cy) {
 if (TOUCH) {
   const el = renderer.domElement;
   el.addEventListener('touchstart', (e) => {
-    if (!started) return;
+    if (!started || dio?.isOn()) return;
     e.preventDefault();
     for (const t of e.changedTouches) {
       if (t.clientX < innerWidth * 0.45) {
@@ -5596,7 +5827,7 @@ if (TOUCH) {
   }, { passive: false });
 
   el.addEventListener('touchmove', (e) => {
-    if (!started) return;
+    if (!started || dio?.isOn()) return;
     e.preventDefault();
     for (const t of e.changedTouches) {
       if (stick && t.identifier === stick.id) {
@@ -8071,7 +8302,8 @@ function tick() {
   if (toastT && now > toastT) { toast.classList.remove('on'); toastT = 0; }
   if ((frame++ & 3) === 0) drawMap();
 
-  renderer.render(scene, camera);
+  if (dio?.isOn()) { dio.update(dt); renderer.render(scene, dio.cam); }
+  else renderer.render(scene, camera);
 }
 let elapsed = 0, frame = 0;
 
@@ -8983,8 +9215,35 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyZ') { e.stopPropagation(); zukanOpen() ? closeZukan() : openZukan(); }
 }, true);
 
+// ---------------------------------------------------------------- 箱庭
+// いま立っている所のまわりを切り出して、模型のように斜め上から見下ろす。[M]
+dio = createDiorama({
+  scene, renderer, sun, sky, player, groundAt, waterAt, bstore,
+  stations: corridor?.stations ?? [],
+  onEnter() {
+    // 歩きっぱなし・視点が回りっぱなしにならないように(図鑑と同じ)
+    keys.clear();
+    stick = null; look = null; stickShow(false);
+    if (locked()) document.exitPointerLock();
+  },
+});
+{
+  const b = $('btn-dio');
+  const go = () => { if (started) dio.toggle(); };
+  b?.addEventListener('click', go);
+  b?.addEventListener('touchstart', (e) => { e.preventDefault(); go(); }, { passive: false });
+}
+// Esc で箱庭を閉じる(捕捉フェーズで止めないとポーズも開く)。
+// 箱庭の中では歩く・乗る・釣るなどのキーを受け付けない
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && started && !zukanOpen()) { e.stopPropagation(); dio.toggle(); return; }
+  if (!dio.isOn()) return;
+  e.stopPropagation();
+  if (e.code === 'Escape') dio.exit();
+}, true);
+
 // 動作確認用(コンソールから位置や視点を動かせる)
-window.dbg = { player, seesaa, groundAt, supportY, blocked, onRoad, rstore, scene, camera,
+window.dbg = { dio, player, seesaa, groundAt, supportY, blocked, onRoad, rstore, scene, camera,
   // ペインが隠れていると rAF が止まり、canvas が古い絵のままになる。確認用に手で描く
   draw: () => renderer.render(scene, camera),
   world, renderer, degrade, quality: () => qLevel, setFly, railPaths, railAt,
