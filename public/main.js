@@ -1636,9 +1636,14 @@ buildApron();
 // 街灯の頭(腕＋灯具)。電柱の原点(足元)からの相対で作る。灯りは自発光の色だけで
 // 出す(点光源を何百も置くとスマホが持たない)
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x8c8c80 });
+const LAMP_ARM_MAT = new THREE.MeshLambertMaterial({ color: 0x8a8d8f });
+// 造形は Antigravity(agy)に契約(contracts/streetlamp.md)を渡して書かせる。
+// まだ届いていなければ、箱2つの仮の街灯で動く
+const AGY_LAMP = await import('./lamp_agy.js').then((m) => m.makeLampGeometries()).catch(() => null);
 let LAMP_GEO = null;
 function lampGeometry() {
   if (LAMP_GEO) return LAMP_GEO;
+  if (AGY_LAMP) return (LAMP_GEO = AGY_LAMP.light);
   const arm = new THREE.BoxGeometry(0.08, 0.08, 1.4); arm.translate(0, 8.6, 0.7);
   const head = new THREE.BoxGeometry(0.34, 0.12, 0.6); head.translate(0, 8.52, 1.35);
   const pos = [], idx = [];
@@ -1683,6 +1688,14 @@ function addPoles(t) {
     heads.setMatrixAt(i, m4);
   });
   t.group.add(heads);
+  if (AGY_LAMP) {
+    const arms = new THREE.InstancedMesh(AGY_LAMP.arm, LAMP_ARM_MAT, spots.length);
+    spots.forEach(([x, z], i) => {
+      m4.makeTranslation(x, groundAt(x, z), z);
+      arms.setMatrixAt(i, m4);
+    });
+    t.group.add(arms);
+  }
   console.log(`[${t.key}] 電柱 ${spots.length} 本`);
 }
 
