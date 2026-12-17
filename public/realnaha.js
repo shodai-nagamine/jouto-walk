@@ -151,6 +151,14 @@ export function createRealNaha(ctx) {
 
   // ------------------------------------------------ 状態
   let timeMode = 0, wxMode = 0;
+  // ?time=noon / ?wx=rain で初期の時間帯・天気を指定できる(確認用・共有用)
+  {
+    const q = new URLSearchParams(location.search);
+    const ti = TIME_MODES.findIndex(([k]) => k === q.get('time'));
+    const wi = WX_MODES.findIndex(([k]) => k === q.get('wx'));
+    if (ti > 0) timeMode = ti;
+    if (wi > 0) wxMode = wi;
+  }
   let live = null;          // Open-Meteo の current
   let liveAt = 0;
   let flash = 0, nextBolt = 0;
