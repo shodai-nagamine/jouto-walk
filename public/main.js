@@ -10391,7 +10391,7 @@ $('meta').textContent =
 // 実際の時刻の空・那覇のいまの天気・スマホの現在地。中身は realnaha.js
 const realNaha = createRealNaha({
   scene, camera, sun, hemi, renderer, player, say, groundAt, touch: TOUCH,
-  skyTop: SKY_TOP, skyBot: SKY_BOT, airFog: AIR_FOG, sunDir: SUN_DIR, lampMat: LAMP_MAT,
+  skyTop: SKY_TOP, skyBot: SKY_BOT, airFog: AIR_FOG, sunDir: SUN_DIR, lampMat: LAMP_MAT, lampArmMat: LAMP_ARM_MAT,
   bldgMats: buildingMaterials, worldBounds: () => WORLD_B,
   onTeleport(x, z) { player.x = x; player.z = z; seatOnSpawn(); },
   moveTo(x, z) {
