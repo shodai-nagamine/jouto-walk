@@ -3,6 +3,7 @@
 import * as THREE from './lib/three.module.js';
 import { createDiorama, patchBuildingMaterial } from './diorama.js';
 import { createRealNaha } from './realnaha.js';
+import { createNearGround, patchNearGround } from './nearground.js';
 
 const EYE = 1.62;          // 目線の高さ(m)
 const WALK = 4.6, RUN = 9.4;
@@ -285,10 +286,13 @@ const MAXANISO = renderer.capabilities.getMaxAnisotropy();
 // 写真ではなく、線と面で描いた窓・庇・花ブロック・瓦の目地を canvas に描く。
 // 乱数は使わない(タイルを読み直すたびに模様が変わらないように)。
 const hash01 = (i) => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-const canvasTex = (w, h, draw, srgb = false) => {
+// up: 描く座標は w×h のまま、画素だけ up 倍にする(近くで見ても窓枠がにじまない)
+const canvasTex = (w, h, draw, srgb = false, up = 1) => {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  draw(c.getContext('2d'));
+  c.width = w * up; c.height = h * up;
+  const g = c.getContext('2d');
+  g.scale(up, up);
+  draw(g);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.anisotropy = MAXANISO;
@@ -321,9 +325,29 @@ function facadeTexture() {
         // 映り込みの斜め線(描いた質感)
         g.strokeStyle = 'rgba(255,255,255,.35)';
         g.beginPath(); g.moveTo(x + 3, y + h - 4); g.lineTo(x + w / 2 - 2, y + 4); g.stroke();
+        // カーテン(部屋ごとに色と閉め具合が違う)
+        const cur = hash01(row * 8 + k + 100);
+        if (cur > 0.35) {
+          const cw = (w / 2 - 1) * (0.35 + hash01(row * 8 + k + 200) * 0.6);
+          g.fillStyle = ['rgba(236,228,206,.55)', 'rgba(200,214,222,.5)', 'rgba(226,206,180,.5)'][(cur * 3) | 0];
+          g.fillRect(x + 1, y + 1, cw, h - 2);
+          g.fillStyle = 'rgba(0,0,0,.08)';
+          for (let f = x + 3; f < x + cw; f += 2.5) g.fillRect(f, y + 1, 0.6, h - 2);
+        }
+        // 窓台(水切り)の細い影
+        g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(x - 1, y + h, w + 2, 1.2);
+        g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(x - 1, y + h + 1.2, w + 2, 0.6);
+        // エアコンの室外機(窓の下に置いてある部屋がある)
+        if (hash01(row * 8 + k + 300) > 0.72) {
+          const ax = x + 2, ay = y + h + 3, aw = 12, ah = 9;
+          g.fillStyle = '#e6e4dc'; g.fillRect(ax, ay, aw, ah);
+          g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 0.5; g.strokeRect(ax, ay, aw, ah);
+          g.beginPath(); g.arc(ax + 4.5, ay + ah / 2, 3, 0, Math.PI * 2); g.stroke();
+          for (let f = 0; f < 3; f++) { g.beginPath(); g.moveTo(ax + 1.5, ay + ah / 2); g.lineTo(ax + 7.5, ay + ah / 2 + (f - 1) * 1.8); g.stroke(); }
+        }
       }
     }
-  });
+  }, false, 2);
 }
 
 /** 民家のファサード。1枚 = 横9m × 縦6m(3m×2層)。庇・アルミサッシ・花ブロック。 */
@@ -365,7 +389,7 @@ function houseTexture() {
         g.fillRect(sx, y0 + 34, 3, 30 + hash01(k + 9) * 40);
       }
     }
-  });
+  }, false, 2);
 }
 
 /** 平屋根。1枚 = 8m 角。打ちっぱなしの目地と雨の染み。 */
@@ -1191,6 +1215,7 @@ function addTerrain(t) {
       `#include <map_fragment>
        diffuseColor.rgb *= texture2D(detailMap, vMapUv * ${(TILE / 3).toFixed(1)}).rgb;`
     );
+    patchNearGround(sh);   // 足元だけ高精細な路面を重ねる(nearground.js)
   };
   const job = groundTexture(t);
   bakes.push({ tile: t.key, band: job.band, done: () => {
@@ -1639,6 +1664,9 @@ const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x8c8c80 });
 const LAMP_ARM_MAT = new THREE.MeshLambertMaterial({ color: 0x8a8d8f });
 // 造形は Antigravity(agy)に契約(contracts/streetlamp.md)を渡して書かせる。
 // まだ届いていなければ、箱2つの仮の街灯で動く
+// 車と歩行者も同じやり方(contracts/car.md・person.md)。届いていなければ箱で動く
+const AGY_CAR = await import('./car_agy.js').then((m) => m.makeCarGeometries()).catch(() => null);
+const AGY_PERSON = await import('./person_agy.js').then((m) => m.makePersonGeometries()).catch(() => null);
 const AGY_LAMP = await import('./lamp_agy.js').then((m) => m.makeLampGeometries()).catch(() => null);
 let LAMP_GEO = null;
 function lampGeometry() {
@@ -4385,13 +4413,18 @@ function dropWalkLines(key) {
     // 四肢は1つの InstancedMesh に 1人4本(腕2・脚2)ぶんを詰めるので、
     // 本数が増えてもドローコールは増えない。
     // カプセル1本だった頃は手足が無く、それが「人に見えない」最大の原因だった。
-    const torsoGeo = new THREE.BoxGeometry(0.38, 0.54, 0.22);
-    const headGeo = new THREE.SphereGeometry(0.145, 8, 6);
+    const torsoGeo = AGY_PERSON?.torso ?? new THREE.BoxGeometry(0.38, 0.54, 0.22);
+    const headGeo = AGY_PERSON?.head ?? new THREE.SphereGeometry(0.145, 8, 6);
     // 頭の上半分だけの殻。これだけで髪型に見え、頭を1つ増やすより軽い
-    const hairGeo = new THREE.SphereGeometry(0.152, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62);
-    const limbGeo = new THREE.BoxGeometry(1, 1, 1);
-    limbGeo.translate(0, -0.5, 0);       // 原点を上端(関節)に置く。Yスケール=長さ
-    const mat = () => new THREE.MeshLambertMaterial({ vertexColors: false });
+    const hairGeo = AGY_PERSON?.hair ??
+      new THREE.SphereGeometry(0.152, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    let limbGeo = AGY_PERSON?.limb;
+    if (!limbGeo) {
+      limbGeo = new THREE.BoxGeometry(1, 1, 1);
+      limbGeo.translate(0, -0.5, 0);     // 原点を上端(関節)に置く。Yスケール=長さ
+    }
+    // agy の人は目・陰影を頂点色で塗ってあり、服や肌の色はそれに掛ける
+    const mat = () => new THREE.MeshLambertMaterial({ vertexColors: !!AGY_PERSON });
     pedBody = new THREE.InstancedMesh(torsoGeo, mat(), PED_N);
     pedHead = new THREE.InstancedMesh(headGeo, mat(), PED_N);
     pedHair = new THREE.InstancedMesh(hairGeo, mat(), PED_N);
@@ -5482,12 +5515,16 @@ let carBody = null, carRoof = null, carWheel = null, carLamp = null;
 
   // 車体・屋根・タイヤ・行灯の4つに畳む。台数を増やしても描画は4回のまま。
   // バスのように1台ずつ Group にすると、44台で 300 回を超える
-  const bodyGeo = new THREE.BoxGeometry(1.72, 0.62, 4.15);
-  const roofGeo = new THREE.BoxGeometry(1.56, 0.56, 2.25);
-  const wheelGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.2, 8);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const lampGeo = new THREE.BoxGeometry(0.5, 0.17, 0.24);
-  const cmat = () => new THREE.MeshLambertMaterial({ vertexColors: false });
+  const bodyGeo = AGY_CAR?.body ?? new THREE.BoxGeometry(1.72, 0.62, 4.15);
+  const roofGeo = AGY_CAR?.cabin ?? new THREE.BoxGeometry(1.56, 0.56, 2.25);
+  let wheelGeo = AGY_CAR?.wheel;
+  if (!wheelGeo) {
+    wheelGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.2, 8);
+    wheelGeo.rotateZ(Math.PI / 2);
+  }
+  const lampGeo = AGY_CAR?.lamp ?? new THREE.BoxGeometry(0.5, 0.17, 0.24);
+  // agy の車は窓・ライト・バンパーを頂点色で塗ってあり、車体色はそれに掛ける
+  const cmat = () => new THREE.MeshLambertMaterial({ vertexColors: !!AGY_CAR });
   carBody = new THREE.InstancedMesh(bodyGeo, cmat(), CAR_N);
   carRoof = new THREE.InstancedMesh(roofGeo, cmat(), CAR_N);
   carWheel = new THREE.InstancedMesh(wheelGeo, cmat(), CAR_N * 4);
@@ -5513,8 +5550,8 @@ let carBody = null, carRoof = null, carWheel = null, carLamp = null;
     col.setHex(c.col);
     carBody.setColorAt(i, col);
     // 屋根は車体より少し暗くする(窓の帯に見える)
-    carRoof.setColorAt(i, col.clone().multiplyScalar(0.62));
-    col.setHex(0x22262a);
+    carRoof.setColorAt(i, AGY_CAR ? col : col.clone().multiplyScalar(0.62));
+    col.setHex(AGY_CAR ? 0xffffff : 0x22262a);
     for (let w = 0; w < 4; w++) carWheel.setColorAt(i * 4 + w, col);
     // 行灯。タクシーでない車は下の stepCars で潰して消す
     col.setHex(0xf6e7b0);
@@ -8169,6 +8206,8 @@ function tick() {
   sky.position.set(player.x, 0, player.z);
 
   realNaha.step(dt);   // 実際の時刻・天気・現在地
+  if (tiles.size !== nearN) { nearN = tiles.size; nearGround.invalidate(); }
+  nearGround.step(player.x, player.z);
   // 太陽(影のカメラ)をプレイヤーに追従させる
   sun.target.position.set(player.x, groundAt(player.x, player.z), player.z);
   sun.position.set(player.x + SUN_DIR.x * 320, groundAt(player.x, player.z) + SUN_DIR.y * 320,
@@ -10399,5 +10438,10 @@ const realNaha = createRealNaha({
     player.x = x; player.z = z;
   },
 });
+// 足元の高精細な路面(車道・縁石・歩道・白線・横断歩道)
+const nearGround = createNearGround({
+  touch: TOUCH, rstore, tiles: () => tiles.values(), onRoad, maxAniso: MAXANISO,
+});
+let nearN = -1;
 drawMap();
 tick();
