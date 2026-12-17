@@ -220,7 +220,10 @@ export function createRealNaha(ctx) {
   let labelT = 0;
   function step(dt) {
     const now = new Date();
-    const mode = TIME_MODES[timeMode][0];
+    // 箱庭は「紙の上の模型」として昼の光で見せる。霧・雨・星も出さない
+    // (箱庭は入るときに霧を遠ざけるので、ここで毎フレーム戻すと全体が霧の色に沈む)
+    const dio = !!ctx.isDio?.();
+    const mode = dio ? 'noon' : TIME_MODES[timeMode][0];
     let alt, az;
     if (mode === 'now') ({ alt, az } = sunPosition(now));
     else { alt = FIXED_ALT[mode] * Math.PI / 180; az = FIXED_AZ[mode]; }
@@ -232,7 +235,7 @@ export function createRealNaha(ctx) {
     while (i < KEYS.length - 2 && altDeg > KEYS[i + 1][0]) i++;
     const a = KEYS[i], b = KEYS[i + 1];
     const t = THREE.MathUtils.clamp((altDeg - a[0]) / (b[0] - a[0]), 0, 1);
-    const wx = currentWx();
+    const wx = dio ? weatherOf(0) : currentWx();
     state.wx = wx;
     const gray = wx.cloud * 0.75;
     lerpHex(a[1], b[1], t, skyTop);
@@ -257,7 +260,7 @@ export function createRealNaha(ctx) {
     airFog.color = skyBot.getHex();
     airFog.near = THREE.MathUtils.lerp(260, 25, fogK);
     airFog.far = THREE.MathUtils.lerp(1250, 330, fogK);
-    if (!document.body.classList.contains('under')) {
+    if (!dio && !document.body.classList.contains('under')) {
       scene.fog.color.copy(skyBot);
       scene.fog.near = airFog.near; scene.fog.far = airFog.far;
     }
@@ -289,7 +292,7 @@ export function createRealNaha(ctx) {
     }
 
     // 雨
-    rain.visible = wx.rain > 0 && !document.body.classList.contains('under');
+    rain.visible = !dio && wx.rain > 0 && !document.body.classList.contains('under');
     if (rain.visible) {
       const n = Math.floor(RAIN_N * wx.rain);
       rainGeo.setDrawRange(0, n * 2);
