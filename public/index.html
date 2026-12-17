@@ -28,6 +28,9 @@
     gap:14px; font-size:13px; line-height:1.9; }
   #stats .k { opacity:.65; letter-spacing:.04em; }
   #stats .v { font-variant-numeric:tabular-nums; font-weight:600; }
+  /* いまの那覇(realnaha.js)。押せる行は下線で分かるようにする */
+  #stats .row.tap { pointer-events:auto; cursor:pointer; }
+  #stats .row.tap .v { text-decoration:underline dotted rgba(255,255,255,.45); text-underline-offset:3px; }
   #found { color:var(--accent); font-size:17px; }
 
   #compass { top:14px; left:50%; transform:translateX(-50%);
@@ -544,6 +547,9 @@
 <body>
 <div id="hud">
   <div id="stats" class="panel">
+    <div class="row tap" id="rn-now-row" title="タップで時間帯を切り替え [T]"><span class="k">那覇のいま</span><span class="v" id="rn-now">—</span></div>
+    <div class="row tap" id="rn-wx-row" title="タップで天気を切り替え [Y]"><span class="k">天気</span><span class="v" id="rn-wx">—</span></div>
+    <div class="row tap" id="rn-walk-row" title="タップで現在地(GPS)と連動 [G]"><span class="k">ほんとに歩いた</span><span class="v" id="rn-walk">タップでGPS</span></div>
     <div class="row"><span class="k">シーサー</span><span class="v" id="found">0 / 10</span></div>
     <div class="row"><span class="k">最寄りまで</span><span class="v" id="dist">—</span></div>
     <div class="row"><span class="k">標高</span><span class="v" id="alt">—</span></div>
@@ -567,7 +573,8 @@
     マウス（効かなければドラッグ）で見回す ／ <kbd>Esc</kbd> でポーズ<br>
     <b>光の柱</b>に近づくとシーサーを保護できる ／ <kbd>F</kbd> 水辺で<b>釣り</b>・虫や生き物を<b>図鑑に載せる</b><br>
     工事現場の<b>ショベル</b>に <kbd>E</kbd> で乗る（<kbd>A</kbd><kbd>D</kbd> 旋回 ／ <kbd>W</kbd><kbd>S</kbd> ブーム ／ <kbd>Space</kbd> で掘る）<br>
-    <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b>／ <kbd>M</kbd> <b>箱庭</b>
+    <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b>／ <kbd>M</kbd> <b>箱庭</b><br>
+    <kbd>T</kbd> 時間帯 ／ <kbd>Y</kbd> 天気（ふだんは<b>那覇のいま</b>の時刻と天気）／ <kbd>G</kbd> <b>現在地(GPS)</b>で本当に歩く
   </div>
 
   <!-- ハザード。想定区域を出しているあいだ、出典と但し書きを常に添える。
