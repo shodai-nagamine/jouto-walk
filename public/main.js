@@ -1664,6 +1664,9 @@ const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x8c8c80 });
 const LAMP_ARM_MAT = new THREE.MeshLambertMaterial({ color: 0x8a8d8f });
 // 造形は Antigravity(agy)に契約(contracts/streetlamp.md)を渡して書かせる。
 // まだ届いていなければ、箱2つの仮の街灯で動く
+// 車と歩行者も同じやり方(contracts/car.md・person.md)。届いていなければ箱で動く
+const AGY_CAR = await import('./car_agy.js').then((m) => m.makeCarGeometries()).catch(() => null);
+const AGY_PERSON = await import('./person_agy.js').then((m) => m.makePersonGeometries()).catch(() => null);
 const AGY_LAMP = await import('./lamp_agy.js').then((m) => m.makeLampGeometries()).catch(() => null);
 let LAMP_GEO = null;
 function lampGeometry() {
@@ -4410,13 +4413,18 @@ function dropWalkLines(key) {
     // 四肢は1つの InstancedMesh に 1人4本(腕2・脚2)ぶんを詰めるので、
     // 本数が増えてもドローコールは増えない。
     // カプセル1本だった頃は手足が無く、それが「人に見えない」最大の原因だった。
-    const torsoGeo = new THREE.BoxGeometry(0.38, 0.54, 0.22);
-    const headGeo = new THREE.SphereGeometry(0.145, 8, 6);
+    const torsoGeo = AGY_PERSON?.torso ?? new THREE.BoxGeometry(0.38, 0.54, 0.22);
+    const headGeo = AGY_PERSON?.head ?? new THREE.SphereGeometry(0.145, 8, 6);
     // 頭の上半分だけの殻。これだけで髪型に見え、頭を1つ増やすより軽い
-    const hairGeo = new THREE.SphereGeometry(0.152, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62);
-    const limbGeo = new THREE.BoxGeometry(1, 1, 1);
-    limbGeo.translate(0, -0.5, 0);       // 原点を上端(関節)に置く。Yスケール=長さ
-    const mat = () => new THREE.MeshLambertMaterial({ vertexColors: false });
+    const hairGeo = AGY_PERSON?.hair ??
+      new THREE.SphereGeometry(0.152, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    let limbGeo = AGY_PERSON?.limb;
+    if (!limbGeo) {
+      limbGeo = new THREE.BoxGeometry(1, 1, 1);
+      limbGeo.translate(0, -0.5, 0);     // 原点を上端(関節)に置く。Yスケール=長さ
+    }
+    // agy の人は目・陰影を頂点色で塗ってあり、服や肌の色はそれに掛ける
+    const mat = () => new THREE.MeshLambertMaterial({ vertexColors: !!AGY_PERSON });
     pedBody = new THREE.InstancedMesh(torsoGeo, mat(), PED_N);
     pedHead = new THREE.InstancedMesh(headGeo, mat(), PED_N);
     pedHair = new THREE.InstancedMesh(hairGeo, mat(), PED_N);
@@ -5507,12 +5515,16 @@ let carBody = null, carRoof = null, carWheel = null, carLamp = null;
 
   // 車体・屋根・タイヤ・行灯の4つに畳む。台数を増やしても描画は4回のまま。
   // バスのように1台ずつ Group にすると、44台で 300 回を超える
-  const bodyGeo = new THREE.BoxGeometry(1.72, 0.62, 4.15);
-  const roofGeo = new THREE.BoxGeometry(1.56, 0.56, 2.25);
-  const wheelGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.2, 8);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const lampGeo = new THREE.BoxGeometry(0.5, 0.17, 0.24);
-  const cmat = () => new THREE.MeshLambertMaterial({ vertexColors: false });
+  const bodyGeo = AGY_CAR?.body ?? new THREE.BoxGeometry(1.72, 0.62, 4.15);
+  const roofGeo = AGY_CAR?.cabin ?? new THREE.BoxGeometry(1.56, 0.56, 2.25);
+  let wheelGeo = AGY_CAR?.wheel;
+  if (!wheelGeo) {
+    wheelGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.2, 8);
+    wheelGeo.rotateZ(Math.PI / 2);
+  }
+  const lampGeo = AGY_CAR?.lamp ?? new THREE.BoxGeometry(0.5, 0.17, 0.24);
+  // agy の車は窓・ライト・バンパーを頂点色で塗ってあり、車体色はそれに掛ける
+  const cmat = () => new THREE.MeshLambertMaterial({ vertexColors: !!AGY_CAR });
   carBody = new THREE.InstancedMesh(bodyGeo, cmat(), CAR_N);
   carRoof = new THREE.InstancedMesh(roofGeo, cmat(), CAR_N);
   carWheel = new THREE.InstancedMesh(wheelGeo, cmat(), CAR_N * 4);
@@ -5538,8 +5550,8 @@ let carBody = null, carRoof = null, carWheel = null, carLamp = null;
     col.setHex(c.col);
     carBody.setColorAt(i, col);
     // 屋根は車体より少し暗くする(窓の帯に見える)
-    carRoof.setColorAt(i, col.clone().multiplyScalar(0.62));
-    col.setHex(0x22262a);
+    carRoof.setColorAt(i, AGY_CAR ? col : col.clone().multiplyScalar(0.62));
+    col.setHex(AGY_CAR ? 0xffffff : 0x22262a);
     for (let w = 0; w < 4; w++) carWheel.setColorAt(i * 4 + w, col);
     // 行灯。タクシーでない車は下の stepCars で潰して消す
     col.setHex(0xf6e7b0);
