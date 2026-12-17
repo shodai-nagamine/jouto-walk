@@ -112,6 +112,7 @@ export function createRealNaha(ctx) {
   mats[0].needsUpdate = mats[1].needsUpdate = true;
   // 街灯の頭(main.js の電柱が使う)
   const lampMat = ctx.lampMat;
+  const lampArmMat = ctx.lampArmMat;   // 腕。夜に真っ暗で灯具だけ浮かないよう少し自発光させる
 
   // ------------------------------------------------ 星
   const starGeo = new THREE.BufferGeometry();
@@ -260,6 +261,7 @@ export function createRealNaha(ctx) {
     mats[1].emissive.setRGB(night * 0.16, night * 0.11, night * 0.05);
     if (lampMat) lampMat.color.setRGB(0.55 + night * 0.45, 0.55 + night * 0.38, 0.5 + night * 0.15)
       .multiplyScalar(1 + night * 1.6);
+    if (lampArmMat) lampArmMat.emissive.setRGB(night * 0.22, night * 0.2, night * 0.16);
     stars.material.opacity = night * (1 - wx.cloud);
     stars.visible = stars.material.opacity > 0.02;
     stars.position.copy(camera.position);
