@@ -10432,6 +10432,7 @@ const realNaha = createRealNaha({
   scene, camera, sun, hemi, renderer, player, say, groundAt, touch: TOUCH,
   skyTop: SKY_TOP, skyBot: SKY_BOT, airFog: AIR_FOG, sunDir: SUN_DIR, lampMat: LAMP_MAT, lampArmMat: LAMP_ARM_MAT,
   bldgMats: buildingMaterials, worldBounds: () => WORLD_B,
+  isDio: () => !!dio?.isOn(),
   onTeleport(x, z) { player.x = x; player.z = z; seatOnSpawn(); },
   moveTo(x, z) {
     if (blocked(x, z, RADIUS, player.y - EYE)) return;
