@@ -2,6 +2,7 @@
 // world.json: tools/build_world.py が CityGML(建物LOD1)+DEM(地形) から生成
 import * as THREE from './lib/three.module.js';
 import { createDiorama, patchBuildingMaterial } from './diorama.js';
+import { createRealNaha } from './realnaha.js';
 
 const EYE = 1.62;          // 目線の高さ(m)
 const WALK = 4.6, RUN = 9.4;
@@ -263,7 +264,10 @@ const sky = new THREE.Mesh(
 );
 scene.add(sky);
 
-scene.add(new THREE.HemisphereLight(0xbcd9ea, 0x6f6a55, 1.5));
+const hemi = new THREE.HemisphereLight(0xbcd9ea, 0x6f6a55, 1.5);
+scene.add(hemi);
+// 太陽の向き(単位ベクトル)。realnaha.js が実際の時刻から書き換える
+const SUN_DIR = new THREE.Vector3(150, 260, 110).normalize();
 const sun = new THREE.DirectionalLight(0xfff2dc, 2.3);
 sun.castShadow = true;
 sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
@@ -1629,6 +1633,30 @@ function buildApron() {
 buildApron();
 
 // ---------------------------------------------------------------- 電柱
+// 街灯の頭(腕＋灯具)。電柱の原点(足元)からの相対で作る。灯りは自発光の色だけで
+// 出す(点光源を何百も置くとスマホが持たない)
+const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x8c8c80 });
+const LAMP_ARM_MAT = new THREE.MeshLambertMaterial({ color: 0x8a8d8f });
+// 造形は Antigravity(agy)に契約(contracts/streetlamp.md)を渡して書かせる。
+// まだ届いていなければ、箱2つの仮の街灯で動く
+const AGY_LAMP = await import('./lamp_agy.js').then((m) => m.makeLampGeometries()).catch(() => null);
+let LAMP_GEO = null;
+function lampGeometry() {
+  if (LAMP_GEO) return LAMP_GEO;
+  if (AGY_LAMP) return (LAMP_GEO = AGY_LAMP.light);
+  const arm = new THREE.BoxGeometry(0.08, 0.08, 1.4); arm.translate(0, 8.6, 0.7);
+  const head = new THREE.BoxGeometry(0.34, 0.12, 0.6); head.translate(0, 8.52, 1.35);
+  const pos = [], idx = [];
+  for (const g of [arm, head]) {
+    const base = pos.length / 3;
+    pos.push(...g.attributes.position.array);
+    idx.push(...g.index.array.map((i) => i + base));
+  }
+  LAMP_GEO = new THREE.BufferGeometry();
+  LAMP_GEO.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  LAMP_GEO.setIndex(idx);
+  return LAMP_GEO;
+}
 // 垂直の目印が無いと街の奥行きが読めないので、道路際とおぼしき所に立てる
 function addPoles(t) {
   const spots = [];
@@ -1653,6 +1681,21 @@ function addPoles(t) {
   });
   poles.castShadow = true;
   t.group.add(poles);
+  // 街灯の頭。夜になると realnaha.js が LAMP_MAT を明るくする
+  const heads = new THREE.InstancedMesh(lampGeometry(), LAMP_MAT, spots.length);
+  spots.forEach(([x, z], i) => {
+    m4.makeTranslation(x, groundAt(x, z), z);
+    heads.setMatrixAt(i, m4);
+  });
+  t.group.add(heads);
+  if (AGY_LAMP) {
+    const arms = new THREE.InstancedMesh(AGY_LAMP.arm, LAMP_ARM_MAT, spots.length);
+    spots.forEach(([x, z], i) => {
+      m4.makeTranslation(x, groundAt(x, z), z);
+      arms.setMatrixAt(i, m4);
+    });
+    t.group.add(arms);
+  }
   console.log(`[${t.key}] 電柱 ${spots.length} 本`);
 }
 
@@ -8125,9 +8168,11 @@ function tick() {
   // 高さは 0 のまま。上げるとドームの底が地面の下から出てこなくなる
   sky.position.set(player.x, 0, player.z);
 
+  realNaha.step(dt);   // 実際の時刻・天気・現在地
   // 太陽(影のカメラ)をプレイヤーに追従させる
   sun.target.position.set(player.x, groundAt(player.x, player.z), player.z);
-  sun.position.set(player.x + 150, groundAt(player.x, player.z) + 260, player.z + 110);
+  sun.position.set(player.x + SUN_DIR.x * 320, groundAt(player.x, player.z) + SUN_DIR.y * 320,
+    player.z + SUN_DIR.z * 320);
   sun.target.updateMatrixWorld();
 
   stepTrain(dt);
@@ -10342,5 +10387,17 @@ $('meta').textContent =
   `1km タイル ${WORLD_TILES.length} 枚（${(WORLD_B.maxx - WORLD_B.minx) / 1000}` +
   `×${(WORLD_B.maxz - WORLD_B.minz) / 1000}km）／ ` +
   `地形 ${tile0.n}×${tile0.n}（${tile0.cell}m格子）`;
+// ---------------------------------------------------------------- いまの那覇
+// 実際の時刻の空・那覇のいまの天気・スマホの現在地。中身は realnaha.js
+const realNaha = createRealNaha({
+  scene, camera, sun, hemi, renderer, player, say, groundAt, touch: TOUCH,
+  skyTop: SKY_TOP, skyBot: SKY_BOT, airFog: AIR_FOG, sunDir: SUN_DIR, lampMat: LAMP_MAT,
+  bldgMats: buildingMaterials, worldBounds: () => WORLD_B,
+  onTeleport(x, z) { player.x = x; player.z = z; seatOnSpawn(); },
+  moveTo(x, z) {
+    if (blocked(x, z, RADIUS, player.y - EYE)) return;
+    player.x = x; player.z = z;
+  },
+});
 drawMap();
 tick();
