@@ -4,6 +4,7 @@ import * as THREE from './lib/three.module.js';
 import { createDiorama, patchBuildingMaterial } from './diorama.js';
 import { createRealNaha } from './realnaha.js';
 import { createNearGround, patchNearGround } from './nearground.js';
+import { createZoo } from './zoo.js';
 
 const EYE = 1.62;          // 目線の高さ(m)
 const WALK = 4.6, RUN = 9.4;
@@ -1968,7 +1969,16 @@ function buildTileCore(t) {
 }
 
 /** タイル t の付属物(当たり判定に影響しないもの)を建てる。 */
+// 新都心ふれあい動物園(zoo.js)。タイルを建てるときに新都心公園があれば置く
+const zoo = createZoo({
+  groundAt, distToBuilding, onRoad, addSolid,
+  say: (m) => say(m), getPlayer: () => player,
+});
+const ZOO_SPAWN = '動物園';
+const ZOO_APPROX = { x: -3620, z: -650 };   // 新都心公園のおおよその中心(読む前の目安)
+
 function buildTileProps(t) {
+  zoo.addTo(t);         // 柵を addSolid するので木や遊具と同じ並び
   addWalls(t);          // 石垣。addSolid を使うので groundTexture より後
   addCastle(t);         // 首里城の建物
   addHistoric(t);       // 史跡・碑・墓・拝所
@@ -5724,6 +5734,12 @@ function fillSpawnSelect() {
     o.textContent = `${st.name}駅`;
     sel.appendChild(o);
   }
+  {
+    const o = document.createElement('option');
+    o.value = ZOO_SPAWN;
+    o.textContent = '新都心 ふれあい動物園';
+    sel.appendChild(o);
+  }
   // ?at=首里 で直に指定できる。前回選んだ場所も覚えておく
   const want = new URLSearchParams(location.search).get('at')
             ?? localStorage.getItem(SPAWN_KEY) ?? '';
@@ -5742,6 +5758,14 @@ fillSpawnSelect();
  */
 function applySpawn(name) {
   if (!name) return false;
+  if (name === ZOO_SPAWN) {
+    const e = zoo.entrance() ?? ZOO_APPROX;
+    player.x = e.x; player.z = e.z;
+    player.y = groundAt(player.x, player.z) + EYE;
+    player.vy = 0; player.onGround = true;
+    player.yaw = 0; player.pitch = 0.02;          // 北(柵の並び)を向く
+    return true;
+  }
   const st = spawnPoints().find((s) => s.name === name);
   if (!st) return false;
   player.x = st.x + 18;
@@ -5788,21 +5812,24 @@ async function goSpawn(name) {
   const label = go.textContent;
   go.disabled = true;
   go.textContent = '読み込み中…';
-  $('meta').textContent = `${name}駅 のまわりを読み込んでいます`;
+  const where = name === ZOO_SPAWN ? 'ふれあい動物園' : `${name}駅`;
+  $('meta').textContent = `${where} のまわりを読み込んでいます`;
   applySpawn(name);
   await seatOnSpawn();
+  // 動物園は読み込んでから入口が決まるので、もう一度合わせる
+  if (name === ZOO_SPAWN && zoo.entrance()) { applySpawn(name); await seatOnSpawn(); }
   lastSpawn = name;
   go.disabled = false;
   go.textContent = label;
   $('meta').textContent = `シーサー ${taken} / ${SEESAA_TOTAL} 体を保護ずみ`;
-  say(`${name}駅 から歩きだす`);
+  say(`${where} から歩きだす`);
 }
 
 function start() {
   // 選び直されていたら、そこへ移ってから歩きだす。一時停止して駅を
   // 選び直せば、何度でも移れる。選び直していなければその場で再開する
   const name = $('spawn-sel')?.value ?? '';
-  if (name && name !== lastSpawn && spawnPoints().some((s) => s.name === name)) {
+  if (name && name !== lastSpawn && (name === ZOO_SPAWN || spawnPoints().some((s) => s.name === name))) {
     goSpawn(name).then(start);        // 読み終わってから改めて歩きだす
     return;
   }
@@ -6219,6 +6246,7 @@ function dropTile(t) {
   // 当たり判定。空間ハッシュと総当たり用の配列は必ず両方から外す
   hashRemove(bmap, (r) => r.tile === t.key);
   hashRemove(rmap, (r) => r.tile === t.key);
+  zoo.drop(t.key);
   for (const arr of [bstore, rstore]) {
     for (let i = arr.length - 1; i >= 0; i--) if (arr[i].tile === t.key) arr.splice(i, 1);
   }
@@ -8206,6 +8234,7 @@ function tick() {
   sky.position.set(player.x, 0, player.z);
 
   realNaha.step(dt);   // 実際の時刻・天気・現在地
+  zoo.step(dt, performance.now());
   if (tiles.size !== nearN) { nearN = tiles.size; nearGround.invalidate(); }
   nearGround.step(player.x, player.z);
   // 太陽(影のカメラ)をプレイヤーに追従させる
