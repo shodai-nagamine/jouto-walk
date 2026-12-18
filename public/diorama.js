@@ -294,6 +294,10 @@ export function createDiorama(ctx) {
   /** 毎フレーム(描く直前)に呼ぶ。カメラと太陽を箱に合わせる。 */
   function update(dt) {
     if (!S.on) return;
+    // 霧は毎フレーム遠ざけ直す。他の処理(那覇のいまの天気など)が霧を戻すと、
+    // 1500m 先から見ている模型が霧の色一色に塗りつぶされる(iPhone で実際に出た)
+    if (scene.fog) { scene.fog.near = 1e6; scene.fog.far = 2e6; }
+    sky.visible = false;
     if (S.spin) S.az += dt * 0.07;
     const aspect = innerWidth / innerHeight;
     // 箱の対角が画面に収まる大きさ。縦長の画面では横幅で決める
