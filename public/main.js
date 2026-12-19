@@ -6171,6 +6171,9 @@ function drawMap() {
     if (!t.mapTile) continue;
     mctx.drawImage(t.mapTile, mx(t.offX - HALF), mz(t.offZ - HALF), span, span);
   }
+  // 沖縄こどもの国(別エリア)。地面の絵をそのまま貼る
+  const kimg = kodomo.mapImage(), kb = kodomo.bounds();
+  if (kimg && kb) mctx.drawImage(kimg, mx(kb.minx), mz(kb.minz), (kb.maxx - kb.minx) * k, (kb.maxz - kb.minz) * k);
   // モノレール(街の骨格として道路より目立たせる)
   mctx.strokeStyle = 'rgba(120,190,235,.85)';
   mctx.lineWidth = Math.max(2, 3 * MK);

@@ -57,6 +57,7 @@ export function createKodomo(ctx) {
   let T = null;                 // { x0, z0, cell, nx, nz, h:Float32Array }
   let B = null;                 // 範囲 { minx, maxx, minz, maxz }
   let loading = null;
+  let mapCanvas = null;          // 地面の絵(ミニマップにも貼る)
   const group = new THREE.Group();
   const animals = [];
   const met = new Set(JSON.parse(localStorage.getItem('jouto-walk:kodomo') ?? '[]'));
@@ -137,6 +138,7 @@ export function createKodomo(ctx) {
       g.lineWidth = (w + 0.8) * S; g.strokeStyle = 'rgba(60,50,30,0.25)'; g.stroke();
       g.lineWidth = w * S; g.strokeStyle = col; g.stroke();
     }
+    mapCanvas = c;
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = maxAniso ?? 4;
     return t;
@@ -378,6 +380,7 @@ export function createKodomo(ctx) {
   return {
     load, groundAt, contains, step,
     bounds: () => B,
+    mapImage: () => mapCanvas,
     entrance: () => ZONES[0].gate ?? null,
   };
 }
