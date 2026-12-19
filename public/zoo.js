@@ -29,10 +29,15 @@ const PEN_W = 11, PEN_D = 9, GAP = 2.4;              // 柵 1 つの大きさと
 const SITE_W = PENS.length * PEN_W + (PENS.length - 1) * GAP + 4, SITE_D = PEN_D + 8;
 
 /** 仮の動物(agy の造形が届くまで)。原点=足の裏・前方 -Z・parts は契約と同じ */
+export function makeAnimalMesh(kind) {
+  let g = null;
+  try { g = AGY ? AGY(kind) : null; } catch { g = null; }   // agy がまだ作っていない種は仮の箱
+  return g ?? boxAnimal(kind);
+}
 function boxAnimal(kind) {
   const S = { horse: [0.5, 0.6, 1.5, 1.2, 0x8a5a33], goat: [0.35, 0.4, 0.8, 0.8, 0xf2f0ea],
     agu: [0.4, 0.35, 0.8, 0.55, 0x222222], rabbit: [0.18, 0.16, 0.3, 0.28, 0xf5f5f5],
-    kuina: [0.14, 0.16, 0.26, 0.34, 0x3a3a3a] }[kind];
+    kuina: [0.14, 0.16, 0.26, 0.34, 0x3a3a3a] }[kind] ?? [0.5, 0.5, 1.2, 1.0, 0x9a8a70];
   const [w, h, l, H, col] = S;
   const m = new THREE.MeshLambertMaterial({ color: col });
   const g = new THREE.Group();
@@ -59,7 +64,7 @@ function boxAnimal(kind) {
 }
 
 /** 木の看板(文字の長さに合わせて縮める)。makeLabel は 512px 固定で長い名前が切れる */
-function signLabel(text, w, h) {
+export function signLabel(text, w, h) {
   const cv = document.createElement('canvas');
   cv.width = 1024; cv.height = Math.round(1024 * h / w);
   const c = cv.getContext('2d');
@@ -177,7 +182,7 @@ export function createZoo(ctx) {
       lab.position.set(px + PEN_W / 2, groundAt(px + PEN_W / 2, pz + PEN_D) + 2.1, pz + PEN_D + 0.4);
       group.add(lab);
       for (let i = 0; i < P.n; i++) {
-        const g = AGY ? AGY(P.kind) : boxAnimal(P.kind);
+        const g = makeAnimalMesh(P.kind);
         g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
         const a = {
           g, P, parts: g.userData.parts ?? {},
@@ -209,66 +214,21 @@ export function createZoo(ctx) {
     site = null; group = null; animals.length = 0;      // 描画物は t.group と一緒に消える
   }
 
-    function step(dt, now) {
+  function step(dt, now) {
     if (!site || !animals.length) return;
     const player = getPlayer();
     const d0 = Math.hypot(player.x - (site.x0 + SITE_W / 2), player.z - (site.z0 + SITE_D / 2));
     if (d0 > 260) return;                       // 遠くでは動かさない
     for (const a of animals) {
-      const pd = Math.hypot(player.x - a.x, player.z - a.z);
-      let moving = false;
-      if (pd < 4.5) {
-        // 近くに来たら立ち止まって、こちらを向く
-        a.yaw = turn(a.yaw, Math.atan2(-(player.x - a.x), -(player.z - a.z)), dt * 3);
-        if (!met.has(a.P.kind) && pd < 3.5) {
-          met.add(a.P.kind);
-          localStorage.setItem('jouto-walk:zoo', JSON.stringify([...met]));
-          say(`${a.P.name} となかよくなった（${met.size}/${PENS.length}）— ${a.P.note}`);
-        }
-      } else if (a.wait > 0) {
-        a.wait -= dt;
-        a.graze = Math.max(0, a.graze - dt);
-      } else {
-        const dx = a.tx - a.x, dz = a.tz - a.z, L = Math.hypot(dx, dz);
-        if (L < 0.2) {
-          // 着いた。ときどき草を食べてから次へ
-          a.wait = 1.5 + Math.random() * 4;
-          if (Math.random() < 0.6) a.graze = a.wait;
-          const [x0, z0, x1, z1] = a.box;
-          a.tx = x0 + Math.random() * (x1 - x0); a.tz = z0 + Math.random() * (z1 - z0);
-        } else {
-          a.yaw = turn(a.yaw, Math.atan2(-dx, -dz), dt * 2.5);   // 前方は -Z
-          const v = Math.min(L, a.P.spd * dt);
-          a.x += -Math.sin(a.yaw) * v; a.z += -Math.cos(a.yaw) * v;
-          moving = true;
-        }
+      const pd = stepAnimal(a, dt, now, player, groundAt);
+      if (pd < 3.5 && !met.has(a.P.kind)) {
+        met.add(a.P.kind);
+        localStorage.setItem('jouto-walk:zoo', JSON.stringify([...met]));
+        say(`${a.P.name} となかよくなった（${met.size}/${PENS.length}）— ${a.P.note}`);
       }
-      // 姿勢
-      a.ph += dt * (moving ? (a.P.gait || 9) : 0);
-      const sw = moving ? Math.sin(a.ph) * 0.45 : 0;
-      const p = a.parts;
-      let hop = 0;
-      if (a.P.kind === 'rabbit') {
-        hop = moving ? Math.abs(Math.sin(a.ph * 0.9 + 1)) * 0.18 : 0;
-        if (moving) a.ph += dt * 9;
-        for (const k of ['legBL', 'legBR']) if (p[k]) p[k].rotation.x = moving ? -Math.abs(Math.sin(a.ph)) * 0.6 : 0;
-      } else if (p.legL) {
-        p.legL.rotation.x = sw; p.legR.rotation.x = -sw;
-      } else {
-        if (p.legFL) { p.legFL.rotation.x = sw; p.legBR.rotation.x = sw; p.legFR.rotation.x = -sw; p.legBL.rotation.x = -sw; }
-      }
-      if (p.head) p.head.rotation.x = a.graze > 0 ? 0.55 + Math.sin(now * 0.006 + a.ph) * 0.08 : 0;
-      if (p.tail) p.tail.rotation.y = Math.sin(now * 0.004 + a.ph) * 0.4;
-      a.g.position.set(a.x, groundAt(a.x, a.z) + hop, a.z);
-      a.g.rotation.y = a.yaw;
     }
   }
 
-  function turn(cur, want, k) {
-    let d = want - cur;
-    d = Math.atan2(Math.sin(d), Math.cos(d));
-    return cur + Math.max(-k, Math.min(k, d));
-  }
 
   /** 入口の前(歩きだす場所の候補)。まだ置いていなければ公園の中心の目安 */
   function entrance() {
@@ -277,4 +237,63 @@ export function createZoo(ctx) {
   }
 
   return { addTo, drop, step, entrance, metCount: () => met.size, total: PENS.length };
+}
+
+function turn(cur, want, k) {
+  let d = want - cur;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  return cur + Math.max(-k, Math.min(k, d));
+}
+
+/**
+ * 動物 1 頭を 1 フレーム進める。a = { g, P:{kind,spd,gait}, parts, box:[x0,z0,x1,z1],
+ * x, z, tx, tz, yaw, ph, wait, graze }。プレイヤーまでの距離を返す。
+ */
+export function stepAnimal(a, dt, now, player, groundAt) {
+  const pd = Math.hypot(player.x - a.x, player.z - a.z);
+  let moving = false;
+  if (pd < 4.5) {
+    // 近くに来たら立ち止まって、こちらを向く
+    a.yaw = turn(a.yaw, Math.atan2(-(player.x - a.x), -(player.z - a.z)), dt * 3);
+  } else if (a.wait > 0) {
+    a.wait -= dt;
+    a.graze = Math.max(0, a.graze - dt);
+  } else {
+    const dx = a.tx - a.x, dz = a.tz - a.z, L = Math.hypot(dx, dz);
+    if (L < 0.2) {
+      // 着いた。ときどき草を食べてから次へ
+      a.wait = 1.5 + Math.random() * 4;
+      if (Math.random() < 0.6) a.graze = a.wait;
+      const [x0, z0, x1, z1] = a.box;
+      a.tx = x0 + Math.random() * (x1 - x0); a.tz = z0 + Math.random() * (z1 - z0);
+    } else {
+      a.yaw = turn(a.yaw, Math.atan2(-dx, -dz), dt * 2.5);   // 前方は -Z
+      const v = Math.min(L, a.P.spd * dt);
+      a.x += -Math.sin(a.yaw) * v; a.z += -Math.cos(a.yaw) * v;
+      moving = true;
+    }
+  }
+  a.ph += dt * (moving ? (a.P.gait || 9) : 0);
+  const sw = moving ? Math.sin(a.ph) * 0.45 : 0;
+  const p = a.parts;
+  let hop = 0;
+  if (a.P.kind === 'rabbit') {
+    hop = moving ? Math.abs(Math.sin(a.ph * 0.9 + 1)) * 0.18 : 0;
+    if (moving) a.ph += dt * 9;
+    for (const k of ['legBL', 'legBR']) if (p[k]) p[k].rotation.x = moving ? -Math.abs(Math.sin(a.ph)) * 0.6 : 0;
+  } else if (p.legL) {
+    p.legL.rotation.x = sw; p.legR.rotation.x = -sw;
+  } else if (p.legFL) {
+    p.legFL.rotation.x = sw; p.legBR.rotation.x = sw; p.legFR.rotation.x = -sw; p.legBL.rotation.x = -sw;
+  }
+  if (p.head) p.head.rotation.x = a.graze > 0 ? 0.55 + Math.sin(now * 0.006 + a.ph) * 0.08 : 0;
+  if (p.tail) p.tail.rotation.y = Math.sin(now * 0.004 + a.ph) * 0.4;
+  if (p.trunk) p.trunk.rotation.x = Math.sin(now * 0.002 + a.ph) * 0.25;
+  if (p.wingL && a.P.kind === 'eagle') {
+    const f = Math.max(0, Math.sin(now * 0.0007 + a.ph)) > 0.97 ? Math.sin(now * 0.02) * 0.8 : 0;
+    p.wingL.rotation.z = f; p.wingR.rotation.z = -f;
+  }
+  a.g.position.set(a.x, groundAt(a.x, a.z) + hop, a.z);
+  a.g.rotation.y = a.yaw;
+  return pd;
 }

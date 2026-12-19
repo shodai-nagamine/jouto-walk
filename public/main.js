@@ -5,6 +5,7 @@ import { createDiorama, patchBuildingMaterial } from './diorama.js';
 import { createRealNaha } from './realnaha.js';
 import { createNearGround, patchNearGround } from './nearground.js';
 import { createZoo } from './zoo.js';
+import { createKodomo } from './kodomo.js';
 
 const EYE = 1.62;          // 目線の高さ(m)
 const WALK = 4.6, RUN = 9.4;
@@ -99,6 +100,8 @@ function worldBounds() {
 
 /** 世界座標(x,z) の地表標高。そのタイルのグリッドを双一次補間する。 */
 function groundAt(x, z) {
+  const kg = kodomo.groundAt(x, z);
+  if (kg !== null) return kg;
   let t = tileOf(x, z);
   if (!t) {
     // タイルの外。いちばん近いタイルの縁の値で埋める(穴を開けない)
@@ -282,6 +285,13 @@ scene.add(sun, sun.target);
 
 // ---------------------------------------------------------------- 質感
 const MAXANISO = renderer.capabilities.getMaxAnisotropy();
+// 沖縄こどもの国(kodomo.js)。那覇の世界から離れた別エリア。選んだときに読み込む。
+// groundAt より先に作っておく(groundAt がまず こどもの国 の地形を見るため)
+const kodomo = createKodomo({
+  scene, addSolid: (...a) => addSolid(...a), say: (m) => say(m), getPlayer: () => player,
+  maxAniso: MAXANISO,
+});
+const KODOMO_SPAWN = 'こどもの国';
 
 // 絵本のような質感にする(参考: 箱庭の地図帳の「描いた」質感)。
 // 写真ではなく、線と面で描いた窓・庇・花ブロック・瓦の目地を canvas に描く。
@@ -5734,10 +5744,10 @@ function fillSpawnSelect() {
     o.textContent = `${st.name}駅`;
     sel.appendChild(o);
   }
-  {
+  for (const [v, label] of [[ZOO_SPAWN, '新都心 ふれあい動物園'], [KODOMO_SPAWN, '沖縄こどもの国（沖縄市）']]) {
     const o = document.createElement('option');
-    o.value = ZOO_SPAWN;
-    o.textContent = '新都心 ふれあい動物園';
+    o.value = v;
+    o.textContent = label;
     sel.appendChild(o);
   }
   // ?at=首里 で直に指定できる。前回選んだ場所も覚えておく
@@ -5758,6 +5768,15 @@ fillSpawnSelect();
  */
 function applySpawn(name) {
   if (!name) return false;
+  if (name === KODOMO_SPAWN) {
+    const e = kodomo.entrance();
+    if (!e) return false;                      // 読み込み前(goSpawn が先に読む)
+    player.x = e.x; player.z = e.z;
+    player.y = groundAt(player.x, player.z) + EYE;
+    player.vy = 0; player.onGround = true;
+    player.yaw = Math.PI; player.pitch = 0.02;   // 南(園の奥)を向く
+    return true;
+  }
   if (name === ZOO_SPAWN) {
     const e = zoo.entrance() ?? ZOO_APPROX;
     player.x = e.x; player.z = e.z;
@@ -5793,7 +5812,7 @@ let lastSpawn = '';
 async function seatOnSpawn() {
   for (let i = 0; i < 80; i++) {          // 最大8秒。届かなければ諦めて座る
     await syncTiles();
-    if (tileOf(player.x, player.z)) break;
+    if (tileOf(player.x, player.z) || kodomo.contains(player.x, player.z)) break;
     await new Promise((r) => setTimeout(r, 100));
   }
   player.y = supportY(player.x, player.z) + EYE;
@@ -5812,8 +5831,10 @@ async function goSpawn(name) {
   const label = go.textContent;
   go.disabled = true;
   go.textContent = '読み込み中…';
-  const where = name === ZOO_SPAWN ? 'ふれあい動物園' : `${name}駅`;
+  const where = name === ZOO_SPAWN ? 'ふれあい動物園'
+    : name === KODOMO_SPAWN ? '沖縄こどもの国' : `${name}駅`;
   $('meta').textContent = `${where} のまわりを読み込んでいます`;
+  if (name === KODOMO_SPAWN) await kodomo.load();
   applySpawn(name);
   await seatOnSpawn();
   // 動物園は読み込んでから入口が決まるので、もう一度合わせる
@@ -5829,7 +5850,7 @@ function start() {
   // 選び直されていたら、そこへ移ってから歩きだす。一時停止して駅を
   // 選び直せば、何度でも移れる。選び直していなければその場で再開する
   const name = $('spawn-sel')?.value ?? '';
-  if (name && name !== lastSpawn && (name === ZOO_SPAWN || spawnPoints().some((s) => s.name === name))) {
+  if (name && name !== lastSpawn && (name === ZOO_SPAWN || name === KODOMO_SPAWN || spawnPoints().some((s) => s.name === name))) {
     goSpawn(name).then(start);        // 読み終わってから改めて歩きだす
     return;
   }
@@ -6150,6 +6171,9 @@ function drawMap() {
     if (!t.mapTile) continue;
     mctx.drawImage(t.mapTile, mx(t.offX - HALF), mz(t.offZ - HALF), span, span);
   }
+  // 沖縄こどもの国(別エリア)。地面の絵をそのまま貼る
+  const kimg = kodomo.mapImage(), kb = kodomo.bounds();
+  if (kimg && kb) mctx.drawImage(kimg, mx(kb.minx), mz(kb.minz), (kb.maxx - kb.minx) * k, (kb.maxz - kb.minz) * k);
   // モノレール(街の骨格として道路より目立たせる)
   mctx.strokeStyle = 'rgba(120,190,235,.85)';
   mctx.lineWidth = Math.max(2, 3 * MK);
@@ -8173,8 +8197,10 @@ function tick() {
       // 読み込み済みタイルの外へは出さない(地形が無く落ちるため)。
       // 店内は街の外に建てた舞台なので、この制限をかけない
       if (!inShop) {
-        player.x = Math.max(BOUNDS.minx + 2, Math.min(BOUNDS.maxx - 2, player.x));
-        player.z = Math.max(BOUNDS.minz + 2, Math.min(BOUNDS.maxz - 2, player.z));
+        // こどもの国に居るあいだは、その範囲の中に留める
+        const kb = kodomo.contains(player.x, player.z) ? kodomo.bounds() : BOUNDS;
+        player.x = Math.max(kb.minx + 2, Math.min(kb.maxx - 2, player.x));
+        player.z = Math.max(kb.minz + 2, Math.min(kb.maxz - 2, player.z));
       }
     }
 
@@ -8235,6 +8261,7 @@ function tick() {
 
   realNaha.step(dt);   // 実際の時刻・天気・現在地
   zoo.step(dt, performance.now());
+  kodomo.step(dt, performance.now());
   if (tiles.size !== nearN) { nearN = tiles.size; nearGround.invalidate(); }
   nearGround.step(player.x, player.z);
   // 太陽(影のカメラ)をプレイヤーに追従させる
