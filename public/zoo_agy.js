@@ -410,67 +410,74 @@ function buildElephant(m) {
   return g;
 }
 
-// 9. アミメキリン: 体高 ~4.75m（角先まで）, メッシュ 30個
+// 9. アミメキリン: 体高 ~4.70m（角先まで）, メッシュ 30個
 function buildGiraffe(m) {
   const g = new THREE.Group();
-  // 大きく深い傾斜した胴体と高い肩のふくらみ
-  add(g, new THREE.CapsuleGeometry(0.44, 0.72, 6, 12), m.body, [0, 2.20, 0.04], [Math.PI / 2 + 0.28, 0, 0], [0.88, 1, 1.12]);
-  add(g, new THREE.SphereGeometry(0.46, 10, 8), m.body, [0, 2.38, -0.40], null, [0.86, 1.12, 1.04]);
-  // 胴体の網目（6角柱ハニカム6個：細いクリームの隙間が網目に見える配置）
+  // 傾斜した胴体と高い肩のふくらみ
+  add(g, new THREE.CapsuleGeometry(0.42, 0.72, 6, 12), m.body, [0, 2.18, 0.04], [Math.PI / 2 + 0.30, 0, 0], [0.84, 1, 1.08]);
+  add(g, new THREE.SphereGeometry(0.44, 10, 8), m.body, [0, 2.38, -0.40], null, [0.84, 1.12, 1.02]);
+  // 胴体の網目（6角柱3個を千鳥配置）
   const hexGeo = new THREE.CylinderGeometry(1, 1, 1, 6);
-  const bodyRot = [0.28 - Math.PI / 6, 0, Math.PI / 2];
+  const bodyRot = [0.30 - Math.PI / 6, 0, Math.PI / 2];
   const bodySpots = [
-    [0.200, 0.770, 0.200, 0, 2.193, -0.541],
-    [0.200, 0.790, 0.200, 0, 2.461, -0.260],
-    [0.200, 0.788, 0.200, 0, 2.083, -0.160],
-    [0.200, 0.788, 0.200, 0, 2.350, 0.125],
-    [0.200, 0.788, 0.200, 0, 1.972, 0.224],
-    [0.200, 0.768, 0.200, 0, 2.232, 0.507],
+    [0.23, 0.755, 0.23, 0, 2.40, -0.42],
+    [0.23, 0.710, 0.24, 0, 2.06, -0.02],
+    [0.23, 0.690, 0.24, 0, 2.24, 0.38],
   ];
   for (const [rx, w, rz, sx, sy, sz] of bodySpots) {
     add(g, hexGeo, m.spot, [sx, sy, sz], bodyRot, [rx, w, rz]);
   }
 
-  // 上部が太い楕円断面の四肢（付け根は肩球・腰内部、上端埋込 0.32m、底面 y=0）
-  const legFL = makeSimpleLeg(g, -0.20, 1.96, -0.42, 0.155, 0.065, 0.088, 0.13, 0.32, m.body, m.dark);
-  const legFR = makeSimpleLeg(g, 0.20, 1.96, -0.42, 0.155, 0.065, 0.088, 0.13, 0.32, m.body, m.dark);
-  const legBL = makeSimpleLeg(g, -0.20, 1.84, 0.43, 0.185, 0.065, 0.088, 0.13, 0.32, m.body, m.dark);
-  const legBR = makeSimpleLeg(g, 0.20, 1.84, 0.43, 0.185, 0.065, 0.088, 0.13, 0.32, m.body, m.dark);
-  for (const leg of [legFL, legFR]) {
-    leg.children[0].scale.set(0.78, 1, 1.12);
-    leg.children[1].scale.set(0.84, 1, 1.08);
-  }
-  for (const leg of [legBL, legBR]) {
-    leg.children[0].scale.set(0.76, 1, 1.18);
-    leg.children[1].scale.set(0.84, 1, 1.08);
-  }
+  // 四肢（前膝 y=1.12m・後飛節 y=1.17m、そこから下の細い管骨と蹄、底面 y=0）
+  const fUpGeo = new THREE.CylinderGeometry(0.145, 0.064, 1.22, 8);
+  const fCanGeo = new THREE.CylinderGeometry(0.046, 0.036, 1.05, 8);
+  const bUpGeo = new THREE.CylinderGeometry(0.178, 0.064, 1.12, 8);
+  const bCanGeo = new THREE.CylinderGeometry(0.046, 0.036, 1.10, 8);
+  const hoofGeo = new THREE.CylinderGeometry(0.038, 0.066, 0.12, 8);
+  const makeFront = (x) => {
+    const leg = pivot(g, x, 2.02, -0.42);
+    add(leg, fUpGeo, m.body, [0, -0.29, 0.015], [-0.04, 0, 0], [0.76, 1, 1.08]);
+    add(leg, fCanGeo, m.body, [0, -1.395, 0.028], [0.02, 0, 0], [0.82, 1, 1.04]);
+    add(leg, hoofGeo, m.dark, [0, -1.96, 0.002], null, [0.82, 1, 1.28]);
+    return leg;
+  };
+  const makeHind = (x) => {
+    const leg = pivot(g, x, 1.90, 0.42);
+    add(leg, bUpGeo, m.body, [0, -0.19, 0.050], [-0.27, 0, 0], [0.76, 1, 1.16]);
+    add(leg, bCanGeo, m.body, [0, -1.25, 0.176], [0.02, 0, 0], [0.82, 1, 1.04]);
+    add(leg, hoofGeo, m.dark, [0, -1.84, 0.146], null, [0.82, 1, 1.28]);
+    return leg;
+  };
+  const legFL = makeFront(-0.19);
+  const legFR = makeFront(0.19);
+  const legBL = makeHind(-0.19);
+  const legBR = makeHind(0.19);
 
-  // 太い付け根の長い首・頭（首付け根は肩球内部、目2個を省き首網目4個）
+  // 長い首・たてがみ・首網目3個・長い顔の頭・オシコーン2本・葉状の耳
   const head = pivot(g, 0, 2.58, -0.52);
-  add(head, new THREE.CylinderGeometry(0.13, 0.28, 1.95, 10), m.body, [0, 0.78, -0.32], [-0.38, 0, 0], [0.76, 1, 1.12]);
-  add(head, new THREE.BoxGeometry(0.055, 1.68, 0.11), m.mane, [0, 0.90, -0.15], [-0.465, 0, 0]);
+  add(head, new THREE.CylinderGeometry(0.118, 0.270, 2.00, 10), m.body, [0, 0.78, -0.37], [-0.46, 0, 0], [0.76, 1, 1.10]);
+  add(head, new THREE.BoxGeometry(0.052, 1.74, 0.105), m.mane, [0, 0.78, -0.21], [-0.51, 0, 0]);
   const neckSpots = [
-    [0.175, 0.392, 0.215, 0, 0.402, -0.147, -0.30],
-    [0.172, 0.348, 0.188, 0, 0.713, -0.313, -0.46],
-    [0.168, 0.308, 0.168, 0, 1.051, -0.412, -0.30],
-    [0.160, 0.266, 0.145, 0, 1.354, -0.566, -0.46],
+    [0.190, 0.375, 0.215, 0, 0.38, -0.17],
+    [0.175, 0.312, 0.190, 0, 0.82, -0.39],
+    [0.160, 0.256, 0.162, 0, 1.25, -0.60],
   ];
-  for (const [rx, w, rz, sx, sy, sz, tilt] of neckSpots) {
-    add(head, hexGeo, m.spot, [sx, sy, sz], [tilt, 0, Math.PI / 2], [rx, w, rz]);
+  for (const [rx, w, rz, sx, sy, sz] of neckSpots) {
+    add(head, hexGeo, m.spot, [sx, sy, sz], [-0.46, 0, Math.PI / 2], [rx, w, rz]);
   }
-  add(head, new THREE.SphereGeometry(0.155, 10, 8), m.body, [0, 1.78, -0.74], null, [0.86, 0.94, 1.24]);
-  add(head, new THREE.CylinderGeometry(0.058, 0.110, 0.40, 8), m.body, [0, 1.66, -1.00], [-Math.PI / 2 - 0.34, 0, 0]);
-  const hornGeo = new THREE.CylinderGeometry(0.025, 0.030, 0.26, 6);
-  const earGeo = new THREE.ConeGeometry(0.040, 0.21, 6);
+  add(head, new THREE.CylinderGeometry(0.092, 0.155, 0.52, 8, 1, false, Math.PI / 8), m.body, [0, 1.626, -0.913], [-Math.PI / 2 - 0.76, 0, 0], [0.98, 1, 0.86]);
+  add(head, new THREE.SphereGeometry(0.093, 10, 8), m.body, [0, 1.447, -1.102], [-Math.PI / 2 - 0.76, 0, 0], [0.98, 1.24, 0.86]);
+  const hornGeo = new THREE.CylinderGeometry(0.032, 0.021, 0.27, 6);
+  const earGeo = new THREE.SphereGeometry(0.145, 8, 6);
   for (const s of [-1, 1]) {
-    add(head, hornGeo, m.spot, [s * 0.060, 2.03, -0.69], [0.16, 0, -s * 0.12]);
-    add(head, earGeo, m.body, [s * 0.165, 1.89, -0.64], [0.15, 0, -s * 1.18], [0.85, 1, 0.45]);
+    add(head, hornGeo, m.mane, [s * 0.056, 1.98, -0.81], [0.12, 0, -s * 0.07]);
+    add(head, earGeo, m.body, [s * 0.220, 1.892, -0.735], [0.18, -s * 0.44, s * 0.56], [1.05, 0.45, 0.24]);
   }
 
-  // 膝丈まで垂れる尾と房
-  const tail = pivot(g, 0, 2.24, 0.74);
-  add(tail, new THREE.CylinderGeometry(0.026, 0.020, 0.96, 6), m.body, [0, -0.45, 0.07], [-0.14, 0, 0]);
-  add(tail, new THREE.SphereGeometry(0.062, 8, 6), m.dark, [0, -1.04, 0.155], null, [0.85, 2.2, 0.85]);
+  // 飛節丈まで垂れる尾と房
+  const tail = pivot(g, 0, 2.22, 0.72);
+  add(tail, new THREE.CylinderGeometry(0.026, 0.018, 0.96, 6), m.body, [0, -0.45, 0.07], [-0.14, 0, 0]);
+  add(tail, new THREE.SphereGeometry(0.060, 8, 6), m.dark, [0, -1.03, 0.15], null, [0.85, 2.2, 0.85]);
 
   g.userData.parts = { legFL, legFR, legBL, legBR, head, tail };
   return g;
@@ -518,53 +525,70 @@ function buildHippo(m) {
   return g;
 }
 
-// 11. ジャガー: 体高 ~0.74m, メッシュ 29個
+// 11. ジャガー: 体高 ~0.73m, メッシュ 30個
 function buildJaguar(m) {
   const g = new THREE.Group();
-  // 低くしなやかな胴体
+  // 低くがっしりした胴体
   add(g, new THREE.CapsuleGeometry(0.145, 0.56, 6, 10), m.body, [0, 0.44, 0.02], [Math.PI / 2, 0, 0], [0.92, 1, 1.02]);
-  add(g, new THREE.SphereGeometry(0.16, 10, 8), m.body, [0, 0.46, -0.32], null, [0.94, 1.02, 1.02]);
-  add(g, new THREE.SphereGeometry(0.15, 10, 8), m.body, [0, 0.45, 0.34], null, [0.92, 1.0, 1.08]);
+  add(g, new THREE.SphereGeometry(0.165, 10, 8), m.body, [0, 0.46, -0.32], null, [0.96, 1.02, 1.02]);
+  add(g, new THREE.SphereGeometry(0.155, 10, 8), m.body, [0, 0.45, 0.34], null, [0.94, 1.0, 1.08]);
 
-  // 黒い斑点（両側面と背中に配置）
+  // 黒い斑点（両側面〜背中を千鳥に5個配置）
   const spotGeo = new THREE.SphereGeometry(1, 8, 6);
   const spots = [
-    [0, 0.52, -0.32, 0.156, 0.048, 0.056],
-    [0, 0.39, -0.22, 0.150, 0.044, 0.052],
-    [0, 0.51, -0.08, 0.144, 0.046, 0.056],
-    [0, 0.39, 0.06, 0.146, 0.044, 0.054],
-    [0, 0.51, 0.20, 0.144, 0.046, 0.056],
-    [0, 0.42, 0.35, 0.150, 0.048, 0.056],
-    [0, 0.578, -0.14, 0.068, 0.024, 0.062],
-    [0, 0.576, 0.14, 0.068, 0.024, 0.062],
+    [0, 0.52, -0.30, 0.162, 0.048, 0.058],
+    [0, 0.39, -0.16, 0.148, 0.044, 0.056],
+    [0, 0.52, -0.02, 0.145, 0.048, 0.060],
+    [0, 0.39, 0.14, 0.148, 0.044, 0.056],
+    [0, 0.50, 0.32, 0.152, 0.048, 0.060],
   ];
   for (const [x, y, z, sx, sy, sz] of spots) {
     add(g, spotGeo, m.spot, [x, y, z], null, [sx, sy, sz]);
   }
 
-  // しなやかな四肢（付け根 y=0.37 は肩・腰球内部、底面 y=0）
-  const legFL = makePawLeg(g, -0.10, 0.37, -0.31, 0.060, 0.038, 0.048, 0.056, 0.10, m.body);
-  const legFR = makePawLeg(g, 0.10, 0.37, -0.31, 0.060, 0.038, 0.048, 0.056, 0.10, m.body);
-  const legBL = makePawLeg(g, -0.098, 0.37, 0.33, 0.068, 0.036, 0.046, 0.056, 0.10, m.body);
-  const legBR = makePawLeg(g, 0.098, 0.37, 0.33, 0.068, 0.036, 0.046, 0.056, 0.10, m.body);
+  // 力強い猫科の四肢（前脚は肘折れ＋大足先、後脚は太い腿＋後ろ飛節＋前傾下腿、底面 y=0）
+  const fUpGeo = new THREE.CapsuleGeometry(0.054, 0.165, 6, 10);
+  const fLowGeo = new THREE.CylinderGeometry(0.056, 0.044, 0.24, 8);
+  const fPawGeo = new THREE.SphereGeometry(0.052, 8, 6);
+  const bUpGeo = new THREE.CapsuleGeometry(0.046, 0.24, 6, 10);
+  const bLowGeo = new THREE.CylinderGeometry(0.044, 0.036, 0.175, 8);
+  const bPawGeo = new THREE.SphereGeometry(0.048, 8, 6);
+  const makeFront = (x) => {
+    const leg = pivot(g, x, 0.42, -0.31);
+    add(leg, fUpGeo, m.body, [-Math.sign(x) * 0.006, -0.052, 0.020], [-0.30, 0, 0], [0.94, 1, 1.24]);
+    add(leg, fLowGeo, m.body, [0, -0.258, 0.037], [0.10, 0, 0], [0.88, 1, 1.06]);
+    add(leg, fPawGeo, m.body, [0, -0.38776, 0.002], null, [1.06, 0.62, 1.44]);
+    return leg;
+  };
+  const makeHind = (x) => {
+    const leg = pivot(g, x, 0.43, 0.32);
+    add(leg, bUpGeo, m.body, [-Math.sign(x) * 0.006, -0.105, 0.052], [-0.38, 0, 0], [0.98, 1, 1.52]);
+    add(leg, bLowGeo, m.body, [0, -0.305, 0.079], [0.32, 0, 0], [0.86, 1, 1.06]);
+    add(leg, bPawGeo, m.body, [0, -0.39928, 0.024], null, [1.02, 0.64, 1.48]);
+    return leg;
+  };
+  const legFL = makeFront(-0.105);
+  const legFR = makeFront(0.105);
+  const legBL = makeHind(-0.102);
+  const legBR = makeHind(0.102);
 
   // 低めに構えた首・頭・丸い耳
-  const head = pivot(g, 0, 0.51, -0.42);
-  add(head, new THREE.CylinderGeometry(0.095, 0.125, 0.22, 8), m.body, [0, 0.04, -0.06], [-1.12, 0, 0]);
-  add(head, new THREE.SphereGeometry(0.118, 10, 8), m.body, [0, 0.11, -0.20], null, [1.02, 0.92, 1.05]);
-  add(head, new THREE.BoxGeometry(0.098, 0.072, 0.11), m.belly, [0, 0.072, -0.315]);
-  add(head, new THREE.SphereGeometry(0.026, 8, 6), m.spot, [0, 0.094, -0.372], null, [1.2, 0.85, 0.7]);
+  const head = pivot(g, 0, 0.50, -0.42);
+  add(head, new THREE.CylinderGeometry(0.100, 0.130, 0.22, 8), m.body, [0, 0.04, -0.06], [-1.12, 0, 0]);
+  add(head, new THREE.SphereGeometry(0.122, 10, 8), m.body, [0, 0.11, -0.20], null, [1.05, 0.94, 1.06]);
+  add(head, new THREE.BoxGeometry(0.104, 0.074, 0.115), m.belly, [0, 0.070, -0.315]);
+  add(head, new THREE.SphereGeometry(0.026, 8, 6), m.spot, [0, 0.094, -0.374], null, [1.2, 0.85, 0.7]);
   const earGeo = new THREE.SphereGeometry(0.038, 8, 6);
   const eyeGeo = new THREE.SphereGeometry(0.015, 6, 6);
   for (const s of [-1, 1]) {
-    add(head, earGeo, m.body, [s * 0.092, 0.195, -0.18], null, [0.95, 0.95, 0.50]);
-    add(head, eyeGeo, m.spot, [s * 0.062, 0.132, -0.302]);
+    add(head, earGeo, m.body, [s * 0.094, 0.194, -0.18], null, [0.95, 0.95, 0.50]);
+    add(head, eyeGeo, m.spot, [s * 0.064, 0.132, -0.304]);
   }
 
   // 長くしなやかな尾（先端は黒）
   const tail = pivot(g, 0, 0.48, 0.48);
-  add(tail, new THREE.CylinderGeometry(0.032, 0.024, 0.30, 8), m.body, [0, -0.07, 0.11], [-0.95, 0, 0]);
-  add(tail, new THREE.CylinderGeometry(0.024, 0.018, 0.28, 8), m.spot, [0, -0.26, 0.295], [-0.48, 0, 0]);
+  add(tail, new THREE.CylinderGeometry(0.034, 0.026, 0.30, 8), m.body, [0, -0.07, 0.11], [-0.95, 0, 0]);
+  add(tail, new THREE.CylinderGeometry(0.026, 0.020, 0.28, 8), m.spot, [0, -0.26, 0.295], [-0.48, 0, 0]);
 
   g.userData.parts = { legFL, legFR, legBL, legBR, head, tail };
   return g;
@@ -751,41 +775,58 @@ function buildBear(m) {
   return g;
 }
 
-// 16. ツシマヤマネコ: 体高 ~0.31m（頭頂 ~0.295m）, メッシュ 29個
+// 16. ツシマヤマネコ: 体高 ~0.306m（頭頂 ~0.29m）, メッシュ 30個
 function buildYamaneko(m) {
   const g = new THREE.Group();
-  // 灰褐色のやや胴長な体・明るい腹・暗い斑
+  // 灰褐色のやや胴長な体と暗い斑3個（千鳥配置）
   add(g, new THREE.CapsuleGeometry(0.068, 0.24, 6, 10), m.body, [0, 0.175, 0.01], [Math.PI / 2, 0, 0], [0.92, 1, 1.04]);
-  add(g, new THREE.CapsuleGeometry(0.054, 0.20, 6, 8), m.belly, [0, 0.155, 0.0], [Math.PI / 2, 0, 0], [0.88, 1, 0.88]);
   const spotGeo = new THREE.SphereGeometry(1, 8, 6);
   const spots = [
-    [0, 0.202, -0.10, 0.066, 0.020, 0.026],
-    [0, 0.162, -0.02, 0.065, 0.019, 0.026],
-    [0, 0.202, 0.05, 0.065, 0.020, 0.026],
-    [0, 0.168, 0.125, 0.065, 0.019, 0.025],
-    [0, 0.242, 0.01, 0.022, 0.010, 0.095],
+    [0, 0.202, -0.09, 0.066, 0.022, 0.028],
+    [0, 0.162, 0.005, 0.066, 0.021, 0.028],
+    [0, 0.200, 0.10, 0.066, 0.022, 0.028],
   ];
   for (const [x, y, z, sx, sy, sz] of spots) add(g, spotGeo, m.spot, [x, y, z], null, [sx, sy, sz]);
 
-  // 短めの四肢（付け根 y=0.145 は胴体内部、底面 y=0）
-  const legFL = makePawLeg(g, -0.044, 0.145, -0.11, 0.026, 0.018, 0.022, 0.024, 0.045, m.body);
-  const legFR = makePawLeg(g, 0.044, 0.145, -0.11, 0.026, 0.018, 0.022, 0.024, 0.045, m.body);
-  const legBL = makePawLeg(g, -0.044, 0.145, 0.125, 0.030, 0.018, 0.022, 0.024, 0.045, m.body);
-  const legBR = makePawLeg(g, 0.044, 0.145, 0.125, 0.030, 0.018, 0.022, 0.024, 0.045, m.body);
+  // ヤマネコの関節付き四肢（前脚は肘折れ＋前足先、後脚は広い腿＋後ろ飛節＋前傾下腿、底面 y=0）
+  const fUpGeo = new THREE.CapsuleGeometry(0.021, 0.064, 6, 10);
+  const fLowGeo = new THREE.CylinderGeometry(0.022, 0.0175, 0.090, 8);
+  const fPawGeo = new THREE.SphereGeometry(0.022, 8, 6);
+  const bUpGeo = new THREE.CapsuleGeometry(0.019, 0.094, 6, 10);
+  const bLowGeo = new THREE.CylinderGeometry(0.0185, 0.0155, 0.068, 8);
+  const bPawGeo = new THREE.SphereGeometry(0.021, 8, 6);
+  const makeFront = (x) => {
+    const leg = pivot(g, x, 0.160, -0.110);
+    add(leg, fUpGeo, m.body, [-Math.sign(x) * 0.004, -0.020, 0.010], [-0.28, 0, 0], [0.94, 1, 1.24]);
+    add(leg, fLowGeo, m.body, [0, -0.099, 0.016], [0.09, 0, 0], [0.88, 1, 1.06]);
+    add(leg, fPawGeo, m.body, [0, -0.14636, 0.002], null, [1.04, 0.62, 1.44]);
+    return leg;
+  };
+  const makeHind = (x) => {
+    const leg = pivot(g, x, 0.165, 0.125);
+    add(leg, bUpGeo, m.body, [-Math.sign(x) * 0.003, -0.041, 0.021], [-0.42, 0, 0], [0.99, 1, 1.50]);
+    add(leg, bLowGeo, m.body, [0, -0.118, 0.033], [0.34, 0, 0], [0.86, 1, 1.06]);
+    add(leg, bPawGeo, m.body, [0, -0.15156, 0.010], null, [1.00, 0.64, 1.46]);
+    return leg;
+  };
+  const legFL = makeFront(-0.044);
+  const legFR = makeFront(0.044);
+  const legBL = makeHind(-0.044);
+  const legBR = makeHind(0.044);
 
   // 頭・丸い耳・耳の後ろの白い斑
-  const head = pivot(g, 0, 0.195, -0.155);
-  add(head, new THREE.CylinderGeometry(0.040, 0.054, 0.09, 8), m.body, [0, 0.022, -0.024], [-0.85, 0, 0]);
-  add(head, new THREE.SphereGeometry(0.056, 10, 8), m.body, [0, 0.048, -0.085], null, [1.06, 0.92, 1.04]);
-  add(head, new THREE.SphereGeometry(0.028, 8, 6), m.belly, [0, 0.030, -0.136], null, [1.15, 0.78, 0.85]);
-  add(head, new THREE.SphereGeometry(0.011, 6, 6), m.spot, [0, 0.038, -0.158], null, [1.2, 0.85, 0.7]);
+  const head = pivot(g, 0, 0.190, -0.150);
+  add(head, new THREE.CylinderGeometry(0.040, 0.054, 0.09, 8), m.body, [0, 0.020, -0.024], [-0.85, 0, 0]);
+  add(head, new THREE.SphereGeometry(0.056, 10, 8), m.body, [0, 0.046, -0.085], null, [1.06, 0.92, 1.04]);
+  add(head, new THREE.SphereGeometry(0.028, 8, 6), m.belly, [0, 0.028, -0.136], null, [1.15, 0.78, 0.85]);
+  add(head, new THREE.SphereGeometry(0.011, 6, 6), m.spot, [0, 0.036, -0.158], null, [1.2, 0.85, 0.7]);
   const earGeo = new THREE.SphereGeometry(0.024, 8, 6);
   const earSpotGeo = new THREE.SphereGeometry(0.015, 6, 6);
   const eyeGeo = new THREE.SphereGeometry(0.010, 6, 6);
   for (const s of [-1, 1]) {
-    add(head, earGeo, m.spot, [s * 0.044, 0.094, -0.072], [0.08, 0, -s * 0.22], [0.95, 1.05, 0.50]);
-    add(head, earSpotGeo, m.white, [s * 0.044, 0.095, -0.059], [0.08, 0, -s * 0.22], [0.95, 0.95, 0.45]);
-    add(head, eyeGeo, m.spot, [s * 0.030, 0.056, -0.135]);
+    add(head, earGeo, m.spot, [s * 0.044, 0.091, -0.072], [0.08, 0, -s * 0.22], [0.95, 1.05, 0.50]);
+    add(head, earSpotGeo, m.white, [s * 0.044, 0.092, -0.059], [0.08, 0, -s * 0.22], [0.95, 0.95, 0.45]);
+    add(head, eyeGeo, m.spot, [s * 0.030, 0.054, -0.135]);
   }
 
   // 太く短い尾と暗い輪
