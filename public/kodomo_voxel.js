@@ -47,6 +47,7 @@ const zbar = document.getElementById('zones');
 function goZone(zn) {
   const [x0, z0, x1, z1] = zn.box;
   view.x = (x0 + x1) / 2; view.z = zn.pens.length ? z1 - 20 : (z0 + z1) / 2;   // 柵は区画の手前寄り
+  if (zn.id === 'gate') { const m = kodomo.museum(); view.x = m.x; view.z = m.z + 12; }   // 入口はミュージアムを見せる
   view.y = kodomo.groundAt(view.x, view.z) ?? 0;
   view.dist = Math.max(45, (x1 - x0) * 0.55);
 }

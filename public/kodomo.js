@@ -109,6 +109,19 @@ export function createKodomo(ctx) {
     return water;
   }
 
+  /** ボクセル版: ミュージアムの敷地と前の広場を平らにする(切り土・盛り土) */
+  const museumAt = () => ({ x: ZONES[0].box[0] + 30, z: ZONES[0].box[1] + 30 });
+  function flattenMuseum() {
+    const { x: cx, z: cz } = museumAt();
+    const y0 = smoothGround(cx, cz);
+    for (let iz = 0; iz < T.nz; iz++) for (let ix = 0; ix < T.nx; ix++) {
+      const x = T.x0 + ix * T.cell, z = T.z0 + iz * T.cell, d = Math.hypot(x - cx, (z - cz) * (z > cz ? 0.75 : 1));
+      const i = iz * T.nx + ix;
+      if (d < 24) T.h[i] = y0;
+      else if (d < 36) T.h[i] = THREE.MathUtils.lerp(y0, T.h[i], (d - 24) / 12);
+    }
+  }
+
   // ------------------------------------------------ 地面の絵(2px/m)
   function groundTexture(pond) {
     const S = 2, W = Math.round((T.nx - 1) * T.cell * S), H = Math.round((T.nz - 1) * T.cell * S);
@@ -136,6 +149,12 @@ export function createKodomo(ctx) {
       g.fillStyle = zn.ground; g.globalAlpha = 0.55;
       g.beginPath(); g.roundRect(X(x0 + 4), Z(z0 + 4), (x1 - x0 - 8) * S, (z1 - z0 - 8) * S, 24); g.fill();
       g.globalAlpha = 1;
+    }
+    // ボクセル版: ミュージアムの前の広場(赤茶の舗装と、建物まわりの明るいタイル)
+    if (VOX) {
+      const { x: cx, z: cz } = museumAt();
+      g.fillStyle = '#8e7064'; g.beginPath(); g.ellipse(X(cx), Z(cz + 4), 23 * S, 27 * S, 0, 0, 7); g.fill();
+      g.fillStyle = '#d6ccbb'; g.beginPath(); g.arc(X(cx), Z(cz), 19.5 * S, 0, 7); g.fill();
     }
     // 池
     g.fillStyle = '#5b8fa3';
@@ -488,6 +507,86 @@ export function createKodomo(ctx) {
     voxelRock(x1 - 3, z1 - 3, 1.0);
   }
 
+  /**
+   * ワンダーミュージアム(写真から起こした形)。灰色のコンクリートの円筒で、入口側(+z)からは
+   * 平屋に見える。1 階はぐるりと深いひさしと細い柱、上は少し引っ込んだ太鼓形の壁と薄い屋根。
+   * 中は大きな螺旋階段で斜面の下へ 3 層あるので、下り斜面側には下の階の窓の帯が出る。
+   */
+  function voxelMuseum(cx, cz, y0) {
+    const s = 0.25, R = 17, vb = new VoxelBuilder(s, [cx, y0, cz]);
+    const N = Math.ceil((R + 2) / s);
+    let lowest = y0;
+    for (let a = 0; a < 24; a++) lowest = Math.min(lowest, rawGround(cx + Math.cos(a / 24 * 6.28) * R, cz + Math.sin(a / 24 * 6.28) * R));
+    const jb = Math.floor((lowest - y0 - 0.5) / s);           // 基礎の下端(斜面の下まで)
+    const J1 = Math.round(3.5 / s), J2 = Math.round(4.0 / s), J3 = Math.round(7.0 / s), J4 = Math.round(7.4 / s);
+    const C = { wall: 0x9b9a93, dark: 0x6f6e69, band: 0x5d5c58, glass: 0x3e5868, frame: 0xd8d6cf, roof: 0xb3b1a9, slab: 0xa8a69e, col: 0xc9c7c0 };
+    for (let i = -N; i <= N; i++) for (let k = -N; k <= N; k++) {
+      const x = (i + 0.5) * s, z = (k + 0.5) * s, d = Math.hypot(x, z);
+      const ang = Math.atan2(x, z);                           // 0 = 入口側(+z)
+      const front = Math.abs(ang) < 0.42;
+      if (d <= R + 1.6) {
+        // ひさし(1 階の上をぐるり)
+        if (d >= R - 1.5) for (let j = J1; j < J2; j++) vb.set(i, j, k, j === J1 ? C.dark : C.slab);
+        // 細い柱(12° おき、ひさしの外寄り)
+        const t = ((ang / (Math.PI * 2 / 30)) % 1 + 1) % 1;
+        if (d > R + 0.9 && d < R + 1.3 && (t < 0.05 || t > 0.95)) for (let j = 0; j < J1; j++) vb.set(i, j, k, C.col);
+      }
+      // 1 階の壁(ひさしの下に引っ込む)。入口側はガラス
+      if (d >= R - 1.9 && d < R - 1.5) {
+        for (let j = 0; j < J1; j++) {
+          const mul = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 90);
+          const glass = (front || (Math.abs(ang) > 2.4 && j > 2)) && j < J1 - 1 && mul % 4 !== 0;
+          vb.set(i, j, k, glass ? C.glass : (front ? C.frame : C.wall));
+        }
+      }
+      // 上の太鼓形の壁と細い横の溝
+      if (d >= R - 0.9 && d < R - 0.5) {
+        for (let j = J2; j < J3; j++) vb.set(i, j, k, j === J2 + 5 || j === J2 + 6 ? C.band : C.wall);
+      }
+      // 薄い屋根(少し張り出す)とパラペット
+      if (d < R - 0.2) {
+        vb.set(i, J3, k, C.roof);
+        if (d > R - 0.7) for (let j = J3 + 1; j < J4; j++) vb.set(i, j, k, C.slab);
+      }
+      // 1 階の床(中を隠す)
+      if (d < R - 1.5) vb.set(i, -1, k, C.dark);
+      // 地面の下の 2 層: 斜面に出る所だけ壁と窓の帯
+      if (d >= R - 1.9 && d < R - 1.5) {
+        for (let j = jb; j < -1; j++) {
+          const wy = y0 + (j + 1) * s;
+          if (wy < rawGround(cx + x * 1.15, cz + z * 1.15) - 0.25) continue;   // 土に埋まっている所は描かない
+          const lvl = ((-j) % Math.round(3.5 / s));
+          vb.set(i, j, k, lvl > 3 && lvl < 9 ? C.glass : C.wall);
+        }
+      }
+    }
+    // 屋上の設備と細いポール
+    for (const [ox, oz, w, d2, h] of [[-4, -3, 3, 2, 1.2], [3, -6, 2, 2, 1.6], [6, 2, 2.5, 1.5, 1.0]]) {
+      for (let i = Math.round(ox / s); i < Math.round((ox + w) / s); i++) for (let k = Math.round(oz / s); k < Math.round((oz + d2) / s); k++)
+        for (let j = J3 + 1; j < J3 + 1 + Math.round(h / s); j++) vb.set(i, j, k, 0x8c8a84);
+    }
+    for (const a of [-0.9, -0.35, 0.35, 0.9]) {
+      const i = Math.round(Math.sin(a) * (R - 1.2) / s), k = Math.round(Math.cos(a) * (R - 1.2) / s);
+      for (let j = J4; j < J4 + Math.round(3.5 / s); j++) vb.set(i, j, k, 0xd0d0cc);
+    }
+    const m = new THREE.Mesh(vb.build(0.05), voxelMat);
+    m.castShadow = m.receiveShadow = true; group.add(m);
+    // 「ワンダーミュージアム / Wonder Museum」の青い文字(太鼓の正面)
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 160;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#2f5d9e'; g.textAlign = 'center';
+    g.font = 'bold 46px sans-serif'; g.fillText('ワンダーミュージアム', 256, 64);
+    g.font = 'bold 46px sans-serif'; g.fillText('Wonder Museum', 256, 128);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(7, 2.2), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+    sign.position.set(cx, y0 + 5.6, cz + R - 0.45); group.add(sign);
+    // 当たり判定: 円を 20 枚の板で囲む
+    for (let a = 0; a < 20; a++) {
+      const t = (a + 0.5) / 20 * Math.PI * 2, r = R - 1.5;
+      addSolid(cx + Math.sin(t) * r, cz + Math.cos(t) * r, r * Math.PI * 2 / 20 + 0.3, 0.6, t + Math.PI / 2, y0 + 7.4, 'kodomo');
+    }
+  }
+
   /** 岩(箱の塊) */
   function voxelRock(x, z, r) {
     const s = 0.25, vb = new VoxelBuilder(s), R = Math.ceil(r / s);
@@ -606,13 +705,13 @@ export function createKodomo(ctx) {
     const [x0, z0, x1, z1] = zn.box;
     // ワンダーミュージアム(OSM に無いので箱で)
     const mx = x0 + 30, mz = z0 + 30, my = rawGround(mx, mz);
-    if (VOX) voxelBuilding([[mx - 17, mz - 11], [mx + 17, mz - 11], [mx + 17, mz + 11], [mx - 17, mz + 11]], my - 0.5, 10);
+    if (VOX) voxelMuseum(mx, mz, my);
     else {
       const mus = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 22), new THREE.MeshLambertMaterial({ color: 0xf1ece0 }));
       mus.position.set(mx, my + 4.5, mz); mus.castShadow = true; group.add(mus);
       addSolid(mx, mz, 34, 22, 0, my + 10, 'kodomo');
     }
-    const ms = signLabel('ワンダーミュージアム', 9, 1.3); ms.position.set(mx, my + 11.5, mz + 11.5); group.add(ms);
+    if (!VOX) { const ms = signLabel('ワンダーミュージアム', 9, 1.3); ms.position.set(mx, my + 11.5, mz + 11.5); group.add(ms); }
     // 入口のアーチ
     const gx = (x0 + x1) / 2 + 20, gz = z1 - 6, gy = rawGround(gx, gz);
     for (const sx of [-3.5, 3.5]) {
@@ -636,6 +735,7 @@ export function createKodomo(ctx) {
       const [px0, pz0, px1, pz1] = ZONES[2].box;
       const pond = { cx: (px0 + px1) / 2, cz: (pz0 + pz1) / 2, rx: (px1 - px0) * 0.3, rz: (pz1 - pz0) * 0.28 };
       pond.level = digPond(pond.cx, pond.cz, pond.rx, pond.rz);
+      if (VOX) flattenMuseum();
       const tex = groundTexture(pond);
       if (VOX) buildVoxelTerrain(pond); else buildTerrain(tex);
       const w = new THREE.Mesh(new THREE.CircleGeometry(1, 40), waterMat);
@@ -667,7 +767,7 @@ export function createKodomo(ctx) {
   }
 
   return {
-    load, groundAt, contains, step, group, zones: ZONES, animals: () => animals,
+    load, groundAt, contains, step, group, zones: ZONES, animals: () => animals, museum: () => museumAt(),
     bounds: () => B,
     mapImage: () => mapCanvas,
     entrance: () => ZONES[0].gate ?? null,
