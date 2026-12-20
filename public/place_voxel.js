@@ -564,6 +564,8 @@ export function createPlace(ctx) {
     hipRoof(vb, W, D, 18, 4, 1.2);
     return vb.build(0.08);
   }
+  const solids = [];   // 歩くときの当たり(殿舎など、向きのある長方形)
+  function addSolid(cx, cz, w, d, yaw, top) { solids.push({ cx, cz, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), top }); }
   function placeModel(geo, x, z, yaw, y = demAt(x, z)) {
     const m = new THREE.Mesh(geo, voxelMat);
     m.position.set(x, y, z); m.rotation.y = yaw;
@@ -603,19 +605,27 @@ export function createPlace(ctx) {
         const yaw = fg ? Math.atan2(-(fg.cx - f.cx), -(fg.cz - f.cz)) : -f.a;
         const back = 2;   // 輪郭の中心より少し奥に
         placeModel(makeSeiden(), f.cx + Math.sin(yaw) * back, f.cz + Math.cos(yaw) * back, yaw, y);
+        addSolid(f.cx + Math.sin(yaw) * back, f.cz + Math.cos(yaw) * back, 27, 15, yaw, y + 16);
       } else {
         const body = c.name.includes('南殿') ? PLASTER : RED;
         placeModel(makeHall(f.w, f.d, body, c.name.includes('門') ? 6 : 8), f.cx, f.cz, -f.a, y);
+        // 門は通り抜けられるよう、当たりは両わきの壁の分だけ(真ん中 4m をあける)
+        if (c.name.includes('門')) for (const sd of [-1, 1]) addSolid(f.cx + Math.cos(f.a) * sd * (f.w / 4 + 1), f.cz + Math.sin(f.a) * sd * (f.w / 4 + 1), Math.max(0, f.w / 2 - 2), f.d - 1, -f.a, y + 5);
+        else addSolid(f.cx, f.cz, f.w - 1, f.d - 1, -f.a, y + 6);
       }
     }
     for (const f of castleHalls) {
       const y = Math.round(demAt(f.cx, f.cz) / VH) * VH;
       placeModel(makeHall(f.w, f.d, hash3(Math.round(f.cx), Math.round(f.cz), 1) < 0.5 ? PLASTER : RED, 6), f.cx, f.cz, -f.a, y);
+      addSolid(f.cx, f.cz, f.w - 1, f.d - 1, -f.a, y + 5);
     }
     if (P !== PLACES.shuri) return;
     // 守礼門・歓会門(綾門大道は東西なので、通り抜ける向きを東西に)
     placeModel(makeShureimon(), -1529, 574, Math.PI / 2 + 0.12);
     placeModel(makeKankaimon(), -1453, 598, Math.PI / 2 + 0.35);
+    // 歓会門はアーチ(幅 3m)だけ通れる
+    const ky = Math.PI / 2 + 0.35, kc = Math.cos(ky), ks = Math.sin(ky), ky0 = demAt(-1453, 598);
+    for (const sd of [-1, 1]) addSolid(-1453 + kc * sd * 3.9, 598 - ks * sd * 3.9, 4.8, 7, ky, ky0 + 6);
   }
 
   // ------------------------------------------------ 石垣・塀(線を 0.5m の柱の並びにする)
@@ -892,6 +902,12 @@ export function createPlace(ctx) {
     surfaceAt,
     bounds: () => ({ minx: bx0, maxx: bx1, minz: bz0, maxz: bz1 }),
     masked,
+    solids,
+    isWater(x, z) {
+      if (!vg) return false;
+      const i = Math.floor((x - vg.x0) / VC), k = Math.floor((z - vg.z0) / VC);
+      return i >= 0 && k >= 0 && i < vg.nx && k < vg.nz && vg.cls[k * vg.nx + i] === 4;
+    },
     walkLines: () => walk,
     parkRings: () => parkRings,
     plaza: () => plaza,

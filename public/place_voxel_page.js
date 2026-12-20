@@ -1,9 +1,11 @@
 // ボクセルの街(首里城公園・国際通り): place_voxel.js で組み、上から見下ろす箱庭として眺めるページ。
 // place-voxel.html?place=shuri / ?place=kokusai。作りは kodomo_voxel.js と同じ。
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
+// 右下の「歩く」で歩くモード(place_walk.js)。?walk を付けると歩くモードで始まる。
 import * as THREE from './lib/three.module.js';
-import { createPlace, PLACES } from './place_voxel.js?v=3';
-import { createPeople } from './place_people.js?v=3';
+import { createPlace, PLACES } from './place_voxel.js?v=4';
+import { createPeople } from './place_people.js?v=4';
+import { createWalker } from './place_walk.js?v=4';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -42,12 +44,14 @@ const B = place.bounds();
 msg.textContent = '人を歩かせています…';
 const people = await createPeople({ scene, place, P });
 
+let walker = null;
 // 名所へ飛ぶボタン
 const zbar = document.getElementById('zones');
 function goSpot(sp, talk = true) {
   view.x = sp.x; view.z = sp.z;
   view.y = place.groundAt(sp.x, sp.z);
   view.dist = sp.dist;
+  if (walker?.active) walker.teleport(sp.x, sp.z);
   if (talk) say(`${sp.name} — ${sp.note}`);
 }
 for (const sp of P.spots) {
@@ -60,7 +64,13 @@ for (const k of ['dist', 'yaw', 'pitch']) if (Q.has(k)) view[k] = +Q.get(k);
 // ?x=..&z=.. で見る中心を直接指定(写真と同じ場所から見比べる用)
 if (Q.has('x') && Q.has('z')) { view.x = +Q.get('x'); view.z = +Q.get('z'); view.y = place.groundAt(view.x, view.z); }
 const hh = new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Tokyo' }).format(new Date());
-msg.textContent = `いま${hh}ごろの人出の目安: ${people.count}人 ・ © ${P.data ? '国土地理院' : 'PLATEAU'} / OSM / 国勢調査`;
+const credit = `いま${hh}ごろの人出の目安: ${people.count}人 ・ © ${P.data ? '国土地理院' : 'PLATEAU'} / OSM / 国勢調査`;
+msg.textContent = credit;
+
+// 歩くモード(右下の「歩く」。こどもの国と同じ操作)
+walker = createWalker({ scene, camera, place, canvas: renderer.domElement, view, B,
+  onMode: (on) => { msg.textContent = on ? 'スティック・WASD で歩く、ジャンプ・スペースで跳ぶ' : credit; } });
+if (Q.has('walk')) walker.setWalking(true);
 
 // ------------------------------------------------ 操作
 const ptrs = new Map();
@@ -105,14 +115,19 @@ let prev = performance.now();
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
   view.x = Math.min(B.maxx, Math.max(B.minx, view.x)); view.z = Math.min(B.maxz, Math.max(B.minz, view.z));
-  view.y += (place.groundAt(view.x, view.z) - view.y) * Math.min(1, dt * 4);
-  scene.fog.near = view.dist * 1.6 + 120; scene.fog.far = view.dist * 4 + 700;
-  const cp = Math.cos(view.pitch);
-  camera.position.set(view.x + Math.sin(view.yaw) * cp * view.dist, view.y + Math.sin(view.pitch) * view.dist,
-    view.z + Math.cos(view.yaw) * cp * view.dist);
-  camera.lookAt(view.x, view.y, view.z);
+  if (walker.active) {
+    walker.step(dt);
+    scene.fog.near = 250; scene.fog.far = 900;
+  } else {
+    view.y += (place.groundAt(view.x, view.z) - view.y) * Math.min(1, dt * 4);
+    scene.fog.near = view.dist * 1.6 + 120; scene.fog.far = view.dist * 4 + 700;
+    const cp = Math.cos(view.pitch);
+    camera.position.set(view.x + Math.sin(view.yaw) * cp * view.dist, view.y + Math.sin(view.pitch) * view.dist,
+      view.z + Math.cos(view.yaw) * cp * view.dist);
+    camera.lookAt(view.x, view.y, view.z);
+  }
   // 影は見ている範囲だけ
-  const r = Math.min(260, view.dist * 0.9 + 20);
+  const r = walker.active ? 40 : Math.min(260, view.dist * 0.9 + 20);
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 800 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.target.position.set(view.x, view.y, view.z);
