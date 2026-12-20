@@ -3,6 +3,7 @@
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 import * as THREE from './lib/three.module.js';
 import { createPlace, PLACES } from './place_voxel.js';
+import { createPeople } from './place_people.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -38,6 +39,8 @@ document.querySelector('#hud h1').textContent = P.title;
 const msg = document.getElementById('msg');
 await place.load((t) => { msg.textContent = t; });
 const B = place.bounds();
+msg.textContent = '人を歩かせています…';
+const people = await createPeople({ scene, place, P });
 
 // 名所へ飛ぶボタン
 const zbar = document.getElementById('zones');
@@ -54,7 +57,8 @@ for (const sp of P.spots) {
 // ?spot=seiden&dist=40&yaw=0.8&pitch=0.6 で始めの眺めを変えられる
 goSpot(P.spots.find((s) => s.id === (Q.get('spot') ?? P.start)) ?? P.spots[0], false);
 for (const k of ['dist', 'yaw', 'pitch']) if (Q.has(k)) view[k] = +Q.get(k);
-msg.textContent = '© PLATEAU / OpenStreetMap / 国土地理院';
+const hh = new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Tokyo' }).format(new Date());
+msg.textContent = `いま${hh}ごろの人出の目安: ${people.count}人 ・ © PLATEAU / OSM / 国勢調査`;
 
 // ------------------------------------------------ 操作
 const ptrs = new Map();
@@ -111,6 +115,7 @@ renderer.setAnimationLoop((now) => {
   sun.shadow.camera.updateProjectionMatrix();
   sun.target.position.set(view.x, view.y, view.z);
   sun.position.set(view.x - 120, view.y + 260, view.z + 90);
+  people.step(dt);
   if (toastT > 0 && (toastT -= dt) <= 0) toast.style.opacity = 0;
   renderer.render(scene, camera);
 });

@@ -135,6 +135,7 @@ export function createPlace(ctx) {
   const tiles = new Map();
   let vg = null;            // 地形の箱 { x0, z0, nx, nz, top, cls, mask }
   let castleRings = [], plaza = null;
+  const walk = [], parkRings = [];   // 人が歩く線(歩道・園路)と、名前のある公園の輪郭
   const [bx0, bz0, bx1, bz1] = P.box;
   const masked = (x, z) => x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1 && (!P.line || lineDist(P.line, x, z) <= P.strip);
 
@@ -203,10 +204,11 @@ export function createPlace(ctx) {
         if (c >= cls[k * nx + i] || c === 1) { cls[k * nx + i] = c; fn?.(k * nx + i); }
       }
     };
-    for (const p of gather('parks')) paint(p.pts, 3);
+    for (const p of gather('parks')) { paint(p.pts, 3); if (p.name) parkRings.push(p.pts); }
     for (const r of gather('roads')) paint(r.pts, 1);
     // 歩道・園路(線)は幅 2m で塗る
     for (const w of gather('footways')) {
+      walk.push({ k: w.k ?? 'footway', pts: w.pts });
       for (let n = 1; n < w.pts.length; n++) {
         const [ax, az] = w.pts[n - 1], [bx, bz] = w.pts[n], L = Math.hypot(bx - ax, bz - az);
         for (let s = 0; s <= L; s += 0.7) {
@@ -763,6 +765,10 @@ export function createPlace(ctx) {
     groundAt,
     surfaceAt,
     bounds: () => ({ minx: bx0, maxx: bx1, minz: bz0, maxz: bz1 }),
+    masked,
+    walkLines: () => walk,
+    parkRings: () => parkRings,
+    plaza: () => plaza,
     async load(onStep = () => {}) {
       onStep('地図を読み込み中…');
       await loadTiles();
