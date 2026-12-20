@@ -8,6 +8,8 @@ import { createZoo } from './zoo.js';
 import { createKodomo } from './kodomo.js';
 import { createSky } from './sky.js';
 import { createQuality } from './quality.js';
+import { loadTransit, jstNow, yuiTrains, busShapes, busTrips } from './transit_live.js';
+import { makeYuiTrain, makeLiveBus } from './transit_models.js';
 
 const EYE = 1.62;          // 目線の高さ(m)
 const WALK = 4.6, RUN = 9.4;
@@ -157,6 +159,11 @@ const corridor = await fetch('./data/corridor.json')
   .then((r) => (r.ok ? r.json() : null))
   .catch(() => null);
 if (!corridor) console.error('corridor.json が読めません(モノレールとバスが出ません)');
+// ゆいレールと沖縄バス・東陽バスの本物の時刻表(tools/build_transit.py)。
+// 読めたら列車は時刻表どおりの位置に置き、読めなければ従来の往復運転に戻す。
+const liveData = await loadTransit();
+const liveShapes = liveData?.bus ? busShapes(liveData.bus) : [];
+let yuiD = null;     // 駅番号(那覇空港=0…てだこ浦西=18) → trainPath 上の距離。線形の外の駅は undefined
 
 // 全線をそのまま建てると、地形の無い受け皿の上を桁が延々と伸びる。
 // 読み込み済みタイルの範囲 + この余白だけ建てる。
@@ -5083,6 +5090,8 @@ function retargetTrain(keeps = null) {
   // 駅での停車位置(線形上の距離)。この線形に乗った駅ぜんぶに停まる
   trainStopDs = stationStops.filter((s) => s.p === trainPath)
     .map((s) => s.d).sort((a, b) => a - b);
+  yuiD = null;
+  if (liveData?.yui) return;     // 時刻表で走らせるときは、本数も位置も stepTrainLive が決める
 
   // 本数を線形の長さに合わせる
   const want = Math.max(TRAIN_MIN,
@@ -5130,9 +5139,106 @@ function retargetTrain(keeps = null) {
     `${(round / trains.length / 60).toFixed(1)}分`);
 }
 
+// ---- 時刻表どおりの運転(ゆいレール公式の駅時刻表から、列車番号ごとに位置を出す)
+function yuiStationDs() {
+  if (yuiD) return yuiD;
+  const D = liveData.yui.stations.map((nm) => {
+    const s = stationStops.find((t) => t.p === trainPath && t.name.replace(/駅$/, '') === nm);
+    return s?.d;
+  });
+  // 線形の外の駅は、いちばん近い 2 駅の間隔で外へ延ばした距離にしておく
+  // (そうしないと、街の端の駅を出た列車が次の駅に着くまで見えない)
+  const known = D.map((d, i) => [i, d]).filter(([, d]) => d !== undefined);
+  if (known.length >= 2) {
+    const [i0, d0] = known[0], [i1, d1] = known[1];
+    const [j0, e0] = known[known.length - 2], [j1, e1] = known[known.length - 1];
+    for (let i = 0; i < D.length; i++) {
+      if (D[i] !== undefined) continue;
+      D[i] = i < i0 ? d0 - (d1 - d0) / (i1 - i0) * (i0 - i) : e1 + (e1 - e0) / (j1 - j0) * (i - j1);
+    }
+  }
+  yuiD = D;
+  return yuiD;
+}
+function stepTrainLive() {
+  const D = yuiStationDs();
+  // 駅番号が増える向きと線形の距離が増える向きが同じか(線形が逆向きに引かれていることもある)
+  const asc = !(D[0] > D[D.length - 1]);
+  const live = new Map();
+  for (const t of yuiTrains(liveData.yui, jstNow())) {
+    const da = D[t.a], db = D[t.b];
+    if (da === undefined || db === undefined) continue;
+    const d = da + (db - da) * t.f;
+    if (d < 0 || d > trainPath.len) continue;               // 読み込んだ街の外を走っている
+    live.set(t.n, { d: da + (db - da) * t.f, dir: (t.dir === 1) === asc ? 1 : -1, wait: t.wait, n: t.n });
+  }
+  // 居なくなった列車を片づける(乗っている列車は降りるまで残す)
+  for (let i = trains.length - 1; i >= 0; i--) {
+    const tr = trains[i];
+    if (live.has(tr.n)) continue;
+    if (riding === tr.ride) { tr.wait = tr.ride.wait = 30; continue; }
+    scene.remove(tr.g); disposeTree(tr.g); trains.splice(i, 1);
+  }
+  for (const v of live.values()) {
+    let tr = trains.find((x) => x.n === v.n);
+    if (!tr) {
+      const g = makeYuiTrain(v.n);
+      g.position.y = -9999; scene.add(g);
+      tr = { g, n: v.n, d: v.d, dir: v.dir, wait: 0,
+        ride: { g, ref: 'ゆいレール', name: `沖縄都市モノレール線 ${v.n}列車`,
+                seat: { x: 0, y: 0.15, z: 7.2 }, isTrain: true, wait: 0 } };
+      trains.push(tr);
+    }
+    tr.d = v.d; tr.dir = v.dir; tr.wait = v.wait;
+    const q = railAt(trainPath, tr.d);
+    tr.g.position.set(q.x, q.y + 0.9, q.z);
+    tr.g.rotation.y = q.yaw + (tr.dir < 0 ? Math.PI : 0);
+    tr.ride.wait = tr.wait;
+  }
+  const msg = `時刻表どおり ${jstNow().date} ${Math.floor(jstNow().sec / 3600)}時台: 列車 ${trains.length}本 / ` +
+    `停車中 ${trains.filter((t) => t.wait > 0).length}本 / 沖縄バス・東陽バス ${liveBuses.length}台`;
+  if (msg !== liveMsg) { liveMsg = msg; console.log(msg); }
+}
+let liveMsg = '';
+
+// ---- バス(沖縄バス・東陽バスの GTFS)。読み込んだ街の上にいる便だけを出す
+const liveBuses = [];      // { g, i, label, wait, ref, name, isLive }
+function stepLiveBuses() {
+  if (!liveData?.bus) return;
+  const want = new Map();
+  for (const b of busTrips(liveData.bus, jstNow())) {
+    const q = pathAt(liveShapes[b.trip.s], b.d);
+    if (!tileOf(q.x, q.z)) continue;
+    want.set(b.i, { b, q });
+  }
+  for (let k = liveBuses.length - 1; k >= 0; k--) {
+    const v = liveBuses[k];
+    if (want.has(v.i)) continue;
+    if (riding === v) { v.wait = 30; continue; }
+    scene.remove(v.g); disposeTree(v.g); liveBuses.splice(k, 1);
+  }
+  for (const [i, { b, q }] of want) {
+    let v = liveBuses.find((x) => x.i === i);
+    if (!v) {
+      const r = liveData.bus.routes[b.trip.r];
+      const g = makeLiveBus(r.op);
+      const label = makeLabel(`${r.ref}  ${routeName(r.name)}`, 7.6, 1.9);
+      label.position.y = 4.4; g.add(label);
+      scene.add(g);
+      v = { g, i, label, wait: 0, ref: r.ref, name: `${r.op} ${routeName(r.name)}`, isLive: true };
+      liveBuses.push(v);
+    }
+    v.wait = b.wait;
+    v.g.position.set(q.x, groundAt(q.x, q.z), q.z);
+    v.g.rotation.y = q.yaw;
+    v.label.visible = !riding && Math.hypot(q.x - player.x, q.z - player.z) < 110;
+  }
+}
+
 /** モノレールの車両を進める(駅ぜんぶで停車し、端に着いたら折り返す)。 */
 function stepTrain(dt) {
   if (!trainPath) return;
+  if (liveData?.yui) { stepTrainLive(); return; }
   for (const tr of trains) {
     if (tr.wait > 0) {
       tr.wait -= dt;
@@ -5664,6 +5770,7 @@ function hideCar(i) {
 }
 
 // ---------------------------------------------------------------- 操作
+const LOOK_AT = qs.get('look');     // 見た目の確認用(読むだけ)
 const player = {
   x: 0, z: 0, y: 0, vy: 0, yaw: Math.PI * 0.15, pitch: 0.10, onGround: true,
 };
@@ -5869,6 +5976,7 @@ function pause() {
 }
 renderer.domElement.addEventListener('click', () => { if (!started) start(); });
 $('go').addEventListener('click', start);
+if (LOOK_AT) { overlay.classList.add('hide'); start(); }     // 見た目の確認用: ?look= があるときは押さずに始める
 document.addEventListener('pointerlockchange', () => { if (!locked()) dragging = false; });
 addEventListener('keydown', (e) => { if (e.code === 'Escape' && started) pause(); });
 // 着信やホーム画面に戻ったときに走りっぱなしにしない
@@ -8034,6 +8142,7 @@ function tick() {
       Math.hypot(q.x - player.x, q.z - player.z) < 110;
   }
 
+  stepLiveBuses();
   stepRide(dt);
   stepUnderwater();
   stepWaves(dt);
@@ -8044,7 +8153,7 @@ function tick() {
     boardable = null;
     if (active && !riding) {
       let best = Infinity;
-      const cands = [...buses, ...trains.map((t) => t.ride)];
+      const cands = [...buses, ...liveBuses, ...trains.map((t) => t.ride)];
       for (const v of cands) {
         if (v.wait <= 0) continue;
         const d = Math.hypot(v.g.position.x - player.x, v.g.position.z - player.z);
@@ -8217,6 +8326,20 @@ function tick() {
 
   camera.position.set(player.x, player.y, player.z);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  // 見た目の確認用(読むだけ): ?look=train / ?look=bus で、いちばん近い車両の斜め前から眺める
+  if (LOOK_AT) {
+    const cs = LOOK_AT === 'train' ? trains.filter((t) => t.g.position.y > -9000).map((t) => t.g) : liveBuses.filter((b) => b.name.includes(qs.get('lookop') ?? '')).map((b) => b.g);
+    let best = null, bd = 1e9;
+    for (const g of cs) { const d = Math.hypot(g.position.x - player.x, g.position.z - player.z); if (d < bd) { bd = d; best = g; } }
+    if (best) {
+      const ry = best.rotation.y, fx = Math.sin(ry), fz = Math.cos(ry);
+      const train = LOOK_AT === 'train', D = train ? 11 : 10, off = train ? 8 : 0;
+      const tx = best.position.x + fx * off, tz = best.position.z + fz * off, ty = best.position.y + (train ? 0.3 : 1.5);
+      camera.position.set(tx + fx * D * 1.5 + fz * D * 0.8, ty + (train ? 1.8 : 0.6), tz + fz * D * 1.5 - fx * D * 0.8);
+      const dx = tx - camera.position.x, dy = ty - camera.position.y, dz = tz - camera.position.z;
+      camera.rotation.set(Math.atan2(dy, Math.hypot(dx, dz)), Math.atan2(-dx, -dz), 0, 'YXZ');
+    }
+  }
 
   // 空ドームをプレイヤーの真上へ運ぶ(far で切れて黒い穴が開くのを防ぐ)。
   // 高さは 0 のまま。上げるとドームの底が地面の下から出てこなくなる
@@ -10465,3 +10588,5 @@ const nearGround = createNearGround({
 let nearN = -1;
 drawMap();
 tick();
+// 見た目の確認用: ?look= のときは時間帯を「昼」にする(T キーを2回)
+if (LOOK_AT) setTimeout(() => { for (let i = 0; i < 2; i++) dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyT' })); }, 3000);
