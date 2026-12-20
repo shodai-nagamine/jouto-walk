@@ -16,6 +16,7 @@
     padding: 8px 12px; font-size: 13px; box-shadow: 0 2px 8px #0003; opacity: 0; transition: opacity .4s; pointer-events: none; }
   #back { position: fixed; right: 10px; top: 10px; background: #fffd; border-radius: 14px; padding: 6px 10px; font-size: 12px; color: #23343f; text-decoration: none; }
   #walk { position: fixed; right: 12px; bottom: 60px; border: 0; border-radius: 18px; padding: 9px 16px; background: #e8503a; color: #fff; font-size: 15px; font-weight: bold; box-shadow: 0 2px 6px #0003; }
+  #jump { display: none; position: fixed; right: 16px; bottom: 112px; width: 76px; height: 76px; border: 0; border-radius: 50%; background: #2f8fd8; color: #fff; font-size: 14px; font-weight: bold; box-shadow: 0 2px 6px #0003; touch-action: none; }
   #pad { display: none; position: fixed; left: 24px; bottom: 64px; width: 100px; height: 100px; border-radius: 50%; background: #fff5; border: 2px solid #fff9; pointer-events: none; }
   #knob { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 50%; background: #fffc; box-shadow: 0 1px 4px #0003; }
 </style>
@@ -26,6 +27,7 @@
 <div id="toast"></div>
 <div id="zones"></div>
 <button id="walk">歩く</button>
+<button id="jump">ジャンプ</button>
 <div id="pad"><div id="knob"></div></div>
 <script type="module" src="./kodomo_voxel.js"></script>
 </body>
