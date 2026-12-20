@@ -1,0 +1,572 @@
+// 竜とたまごの森(dragon-voxel.html): ボクセルこどもの国の地形を舞台にしたファンタジーのゲーム。
+// 1) 歩いて 6 つの竜のたまごを集める。闇の竜ヤミドラが火の玉を落とす(赤い輪の中から逃げる)。
+// 2) 入口の神殿(ワンダーミュージアム)へ持ち帰ると、たまごがかえって光の竜ヒカリが生まれる。
+// 3) ヒカリに乗って空を飛び、浮島のまわりの星の輪をくぐる。
+// こどもの国のページ(kodomo-voxel.html / kodomo_voxel.js)は変えずに、kodomo.js の voxel モードを借りる。
+// テスト用: ?eggs=6(たまごを持った状態で始める)、?ride(すぐ竜に乗る)、?skip(タイトルを飛ばす)
+import * as THREE from './lib/three.module.js';
+import { createKodomo } from './kodomo.js';
+import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
+
+const Q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+// ------------------------------------------------ 魔法の夕暮れ
+const scene = new THREE.Scene();
+const FOG = 0x7a64a8;
+scene.background = new THREE.Color(FOG);
+scene.fog = new THREE.Fog(FOG, 220, 950);
+scene.add(new THREE.HemisphereLight(0xc8b8ff, 0x5a3f5a, 1.35));
+const sun = new THREE.DirectionalLight(0xffb27a, 2.3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+scene.add(sun, sun.target);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.5, 4000);
+
+// 空のドーム(上は紺、地平は桃色)と星
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  uniforms: { top: { value: new THREE.Color(0x1a1446) }, mid: { value: new THREE.Color(0x6a4fa8) }, low: { value: new THREE.Color(0xff9a8a) } },
+  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+  fragmentShader: `uniform vec3 top, mid, low; varying vec3 vP;
+    void main(){ float h = vP.y; vec3 c = h > 0.15 ? mix(mid, top, smoothstep(0.15, 0.7, h)) : mix(low, mid, smoothstep(-0.05, 0.15, h)); gl_FragColor = vec4(c, 1.); }`,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(2000, 32, 16), skyMat);
+sky.renderOrder = -1; scene.add(sky);
+{
+  const n = 900, p = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const u = Math.random() * Math.PI * 2, v = Math.acos(1 - Math.random() * 0.85);
+    p.set([Math.sin(v) * Math.cos(u) * 1900, Math.cos(v) * 1900, Math.sin(v) * Math.sin(u) * 1900], i * 3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  sky.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff6d0, size: 2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.85 })));
+  // 大きな月
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(90, 32), new THREE.MeshBasicMaterial({ color: 0xfff0c8, fog: false }));
+  moon.position.set(-900, 1100, -1300); moon.lookAt(0, 0, 0); sky.add(moon);
+}
+
+// ------------------------------------------------ 画面の文字
+let toastT = 0;
+function say(text, sec = 4) { $('toast').textContent = text; $('toast').style.opacity = 1; toastT = sec; }
+function hurtFlash() { $('flash').style.opacity = 0.45; setTimeout(() => ($('flash').style.opacity = 0), 160); }
+
+// ------------------------------------------------ 舞台(こどもの国のボクセル地形)
+const solids = [];
+const me = { x: 0, z: 0, y: 0, vy: 0, air: false, yaw: 0, ph: 0, hearts: 3, inv: 0 };
+const kodomo = createKodomo({
+  scene, voxel: true, say: () => {},
+  addSolid(cx, cz, w, d, yaw, top) { solids.push({ cx, cz, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), top: top ?? Infinity }); },
+  maxAniso: renderer.capabilities.getMaxAnisotropy(),
+  getPlayer: () => me,
+});
+await kodomo.load();
+const B = kodomo.bounds();
+const ground = (x, z) => kodomo.groundAt(Math.min(B.maxx - 0.5, Math.max(B.minx + 0.5, x)), Math.min(B.maxz - 0.5, Math.max(B.minz + 0.5, z))) ?? 0;
+const MID = { x: (B.minx + B.maxx) / 2, z: (B.minz + B.maxz) / 2 };
+const temple = kodomo.museum();
+temple.y = ground(temple.x, temple.z);
+
+// 舞う光の粒(主人公のまわり)
+const motes = (() => {
+  const n = 260, p = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) p.set([(Math.random() - 0.5) * 80, Math.random() * 25, (Math.random() - 0.5) * 80], i * 3);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffe08a, size: 0.35, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+  scene.add(pts); return pts;
+})();
+
+// 浮島
+const islands = [];
+for (let i = 0; i < 5; i++) {
+  const a = i / 5 * Math.PI * 2 + 0.4, r = 70 + (i % 2) * 45;
+  const x = MID.x + Math.cos(a) * r, z = MID.z + Math.sin(a) * r;
+  const m = makeIsland(7 + (i % 3) * 2, i + 1);
+  const y = ground(x, z) + 42 + i * 7;
+  m.position.set(x, y, z); scene.add(m);
+  islands.push({ m, y0: y, ph: i });
+}
+
+// ------------------------------------------------ たまご
+const EGG_COL = [[0xe8503a, 0xffd24a], [0x3a9ae8, 0xffffff], [0x4ac86a, 0x2a5a3a], [0xb06ae8, 0xffe08a], [0xffb43a, 0x8a3a1a], [0xf2f2f2, 0x5ad0e8]];
+const eggs = [];
+{
+  const spots = kodomo.zones.filter((z) => z.id !== 'gate');
+  spots.slice(0, 6).forEach((zn, i) => {
+    const [x0, z0, x1, z1] = zn.box;
+    let x = x0 + (x1 - x0) * (0.3 + 0.4 * ((i * 37) % 10) / 10), z = z0 + (z1 - z0) * (0.35 + 0.3 * ((i * 53) % 10) / 10);
+    // 建物の中なら少しずらす
+    for (let t = 0; t < 20 && solids.some((b) => b.top === Infinity && Math.abs((x - b.cx) * b.c - (z - b.cz) * b.s) < b.hw + 1 && Math.abs((x - b.cx) * b.s + (z - b.cz) * b.c) < b.hd + 1); t++) x += 3;
+    const g = new THREE.Group();
+    const egg = makeEgg(...EGG_COL[i]); egg.position.y = 0.6; g.add(egg);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 70, 10, 1, true),
+      new THREE.MeshBasicMaterial({ color: EGG_COL[i][0], transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.y = 35; g.add(beam);
+    g.position.set(x, ground(x, z), z); scene.add(g);
+    eggs.push({ g, egg, x, z, got: false, zone: zn.name });
+  });
+}
+let eggCount = 0;
+const startAt = performance.now();
+
+// ------------------------------------------------ 主人公・竜
+const hero = makeHero(); scene.add(hero);
+const yami = makeDragon({ body: 0x3a2a52, body2: 0x2a1e3e, belly: 0x6a3a5a, wing: 0x5a2a4a, bone: 0x1e1428, horn: 0xd8d0c0, eye: 0xff3a2a }, 0.34);
+scene.add(yami);
+const hikari = makeDragon({ body: 0x3ac8b0, body2: 0x2aa898, belly: 0xffe8a0, wing: 0x8ae8ff, bone: 0xf6d84a, horn: 0xfff4c8, eye: 0x2a2a6a }, 0.28);
+hikari.visible = false; scene.add(hikari);
+const Y = { x: MID.x, z: MID.z, y: 60, a: 0, yaw: 0, cool: 12, gone: false };
+const H = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 0 };
+const ST = { mode: 'walk' };   // walk | hatch | fly
+
+// 星の輪(竜に乗ってくぐる)
+const rings = [];
+for (let i = 0; i < 8; i++) {
+  const a = i / 8 * Math.PI * 2, r = 40 + (i % 3) * 35;
+  const x = MID.x + Math.cos(a) * r, z = MID.z + Math.sin(a) * r;
+  const m = new THREE.Mesh(new THREE.TorusGeometry(5, 0.5, 8, 28), new THREE.MeshBasicMaterial({ color: 0xffd75a, fog: false }));
+  m.position.set(x, ground(x, z) + 18 + (i % 4) * 9, z); m.rotation.y = a; m.visible = false;
+  scene.add(m); rings.push({ m, got: false });
+}
+
+// ------------------------------------------------ 操作
+const keys = new Set();
+addEventListener('keydown', (e) => { keys.add(e.key.toLowerCase()); if (e.key === ' ') { e.preventDefault(); jump(); } });
+addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+const hold = { up: false, down: false, boost: false };
+for (const k of ['up', 'down', 'boost']) {
+  const b = $(k);
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); hold[k] = true; });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => (hold[k] = false));
+}
+$('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
+function jump() { if (ST.mode === 'walk' && !me.air) { me.vy = 5.6; me.air = true; } }
+
+const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
+const pad = $('pad'), knob = $('knob');
+const view = { yaw: 0, pitch: 0.38, dist: 9 };
+const ptrs = new Map();
+let last = null;
+const el = renderer.domElement;
+el.addEventListener('contextmenu', (e) => e.preventDefault());
+el.addEventListener('pointerdown', (e) => {
+  el.setPointerCapture(e.pointerId);
+  if (e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.5 && e.clientY > innerHeight * 0.4 && stick.id === null) {
+    Object.assign(stick, { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+    pad.style.left = `${e.clientX - 55}px`; pad.style.top = `${e.clientY - 55}px`; pad.style.bottom = 'auto';
+    return;
+  }
+  ptrs.set(e.pointerId, e); last = null;
+});
+const endPtr = (e) => {
+  if (e.pointerId === stick.id) {
+    stick.id = null; stick.x = stick.y = 0; knob.style.transform = '';
+    Object.assign(pad.style, { left: '24px', top: 'auto', bottom: '40px' });
+    return;
+  }
+  ptrs.delete(e.pointerId); last = null;
+};
+el.addEventListener('pointerup', endPtr);
+el.addEventListener('pointercancel', endPtr);
+el.addEventListener('pointermove', (e) => {
+  if (e.pointerId === stick.id) {
+    let dx = e.clientX - stick.ox, dy = e.clientY - stick.oy; const L = Math.hypot(dx, dy);
+    if (L > 44) { dx *= 44 / L; dy *= 44 / L; }
+    stick.x = dx / 44; stick.y = dy / 44; knob.style.transform = `translate(${dx}px,${dy}px)`;
+    return;
+  }
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, e);
+  const P = [...ptrs.values()];
+  const cx = P.reduce((s, p) => s + p.clientX, 0) / P.length, cy = P.reduce((s, p) => s + p.clientY, 0) / P.length;
+  const span = P.length > 1 ? Math.hypot(P[0].clientX - P[1].clientX, P[0].clientY - P[1].clientY) : 0;
+  if (last && last.n === P.length) {
+    if (P.length > 1 && last.span) view.dist = clampDist(view.dist * last.span / span);
+    else if (P.length === 1) {
+      view.yaw -= (cx - last.cx) * 0.006;
+      view.pitch = Math.min(1.25, Math.max(0.05, view.pitch + (cy - last.cy) * 0.004));
+    }
+  }
+  last = { n: P.length, cx, cy, span };
+});
+el.addEventListener('wheel', (e) => { e.preventDefault(); view.dist = clampDist(view.dist * Math.exp(e.deltaY * 0.001)); }, { passive: false });
+const clampDist = (d) => Math.min(ST.mode === 'fly' ? 60 : 30, Math.max(3, d));
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+});
+
+function showButtons() {
+  const walk = ST.mode === 'walk', fly = ST.mode === 'fly';
+  $('jump').style.display = walk ? 'block' : 'none';
+  for (const k of ['up', 'down', 'boost']) $(k).style.display = fly ? 'block' : 'none';
+  pad.style.display = walk || fly ? 'block' : 'none';
+  $('msg').textContent = walk ? (eggCount < 6 ? '光の柱がたまごの目印。右上の矢印の方へ' : '矢印の方の神殿へ戻ろう')
+    : fly ? 'スティックで曲がる・上へ/下へで高さ。星の輪をくぐろう' : '';
+}
+function stat() {
+  const h = '❤️'.repeat(me.hearts) + '🤍'.repeat(3 - me.hearts);
+  const r = rings.filter((x) => x.got).length;
+  $('stat').textContent = ST.mode === 'walk' || ST.mode === 'hatch' ? `${h}　🥚 ${eggCount}/6` : `🐉 ヒカリ　⭐ ${r}/${rings.length}`;
+}
+
+// ------------------------------------------------ 歩く
+function collide(r = 0.3) {
+  for (const b of solids) {
+    if (me.y > b.top) continue;
+    const dx = me.x - b.cx, dz = me.z - b.cz;
+    if (Math.abs(dx) > b.hw + b.hd + 1 && Math.abs(dz) > b.hw + b.hd + 1) continue;
+    const lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
+    const px = b.hw + r - Math.abs(lx), pz = b.hd + r - Math.abs(lz);
+    if (px <= 0 || pz <= 0) continue;
+    let nx = 0, nz = 0;
+    if (px < pz) nx = Math.sign(lx) * px; else nz = Math.sign(lz) * pz;
+    me.x += nx * b.c + nz * b.s; me.z += -nx * b.s + nz * b.c;
+  }
+}
+function input() {
+  let fx = 0, fz = 0;
+  if (keys.has('w') || keys.has('arrowup')) fz -= 1;
+  if (keys.has('s') || keys.has('arrowdown')) fz += 1;
+  if (keys.has('a') || keys.has('arrowleft')) fx -= 1;
+  if (keys.has('d') || keys.has('arrowright')) fx += 1;
+  if (stick.id !== null) { fx += stick.x; fz += stick.y; }
+  return [fx, fz];
+}
+function stepWalk(dt) {
+  const [fx, fz] = input();
+  const L = Math.hypot(fx, fz), P = hero.userData.parts;
+  if (L > 0.1) {
+    const k = Math.min(1, L), run = keys.has('shift') || L > 0.9;
+    const c = Math.cos(view.yaw), sn = Math.sin(view.yaw);
+    const wx = (fx * c + fz * sn) / L, wz = (-fx * sn + fz * c) / L;
+    const v = (run ? 4.2 : 2) * k * dt;
+    me.x += wx * v; me.z += wz * v;
+    me.yaw = Math.atan2(-wx, -wz);
+    collide();
+    me.ph += v * 3;
+    // カメラはゆっくり背中側へ
+    view.yaw += angleDiff(me.yaw, view.yaw) * Math.min(1, dt * 0.8) * (stick.id !== null || ptrs.size === 0 ? 1 : 0);
+  } else me.ph *= 0.8;
+  me.x = Math.min(B.maxx - 1, Math.max(B.minx + 1, me.x)); me.z = Math.min(B.maxz - 1, Math.max(B.minz + 1, me.z));
+  const sw = Math.sin(me.ph) * 0.7 * Math.min(1, L);
+  P.legL.rotation.x = sw; P.legR.rotation.x = -sw; P.armL.rotation.x = -sw * 0.8; P.armR.rotation.x = sw * 0.8;
+  P.cape.rotation.x = 0.15 + Math.min(1, L) * 0.5 + Math.sin(performance.now() / 180) * 0.05;
+  const gy = ground(me.x, me.z);
+  if (me.air) {
+    me.vy -= 13 * dt; me.y += me.vy * dt;
+    if (me.y <= gy && me.vy < 0) { me.y = gy; me.vy = 0; me.air = false; }
+    P.legL.rotation.x = 0.5; P.legR.rotation.x = -0.3; P.armL.rotation.x = -2.6; P.cape.rotation.x = 0.9;
+  } else if (gy < me.y - 0.6) { me.air = true; me.vy = 0; }
+  else me.y += (gy - me.y) * Math.min(1, dt * 14);
+  hero.position.set(me.x, me.y, me.z);
+  hero.rotation.y += angleDiff(me.yaw, hero.rotation.y) * Math.min(1, dt * 10);
+  hero.visible = me.inv <= 0 || Math.floor(me.inv * 10) % 2 === 0;
+  me.inv -= dt;
+
+  // たまごを拾う
+  for (const e of eggs) {
+    if (e.got) continue;
+    if (Math.hypot(e.x - me.x, e.z - me.z) < 2.2 && Math.abs(e.g.position.y - me.y) < 3) {
+      e.got = true; eggCount++; e.g.visible = false;
+      say(eggCount < 6 ? `たまごを見つけた！(${e.zone}) あと ${6 - eggCount} こ` : '6 つ全部そろった！神殿(入口のミュージアム)へ戻ろう', 4);
+      burst(e.x, e.g.position.y + 1, e.z, EGG_COL[eggs.indexOf(e)][0], 40);
+      stat(); showButtons();
+    }
+  }
+  // 神殿に戻った
+  if (eggCount === 6 && Math.hypot(me.x - temple.x, me.z - temple.z) < 34) startHatch();
+  // カメラ
+  const cp = Math.cos(view.pitch);
+  camera.position.set(me.x + Math.sin(view.yaw) * cp * view.dist, me.y + 1.2 + Math.sin(view.pitch) * view.dist, me.z + Math.cos(view.yaw) * cp * view.dist);
+  const cg = ground(camera.position.x, camera.position.z) + 0.8;
+  if (camera.position.y < cg) camera.position.y = cg;
+  camera.lookAt(me.x, me.y + 1.2, me.z);
+}
+const angleDiff = (a, b) => ((a - b + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+
+// ------------------------------------------------ 闇の竜ヤミドラと火の玉
+const fireballs = [];
+const fbGeo = new THREE.SphereGeometry(0.9, 12, 8), fbMat = new THREE.MeshBasicMaterial({ color: 0xffa030 });
+const ringGeo = new THREE.RingGeometry(2.4, 3.0, 32);
+function stepYami(dt, t) {
+  if (Y.gone) {   // 空のかなたへ
+    Y.y += dt * 25; Y.x += Math.sin(Y.yaw) * -dt * 30; Y.z += Math.cos(Y.yaw) * -dt * 30;
+    yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 1.2);
+    if (Y.y > 400) yami.visible = false;
+    return;
+  }
+  // 主人公(または竜)のまわりを大きく回る
+  const cx = ST.mode === 'fly' ? H.x : me.x, cz = ST.mode === 'fly' ? H.z : me.z;
+  Y.a += dt * 0.35;
+  const tx = cx + Math.cos(Y.a) * 38, tz = cz + Math.sin(Y.a) * 38;
+  const ty = ground(cx, cz) + 26 + Math.sin(t * 0.5) * 4;
+  const px = Y.x, pz = Y.z;
+  Y.x += (tx - Y.x) * Math.min(1, dt * 0.8); Y.z += (tz - Y.z) * Math.min(1, dt * 0.8); Y.y += (ty - Y.y) * Math.min(1, dt * 0.6);
+  const vx = Y.x - px, vz = Y.z - pz;
+  if (Math.hypot(vx, vz) > 1e-4) Y.yaw = Math.atan2(-vx, -vz);
+  yami.position.set(Y.x, Y.y, Y.z);
+  yami.rotation.set(0, Y.yaw, 0);
+  yami.rotateZ(0.35);   // 内側へ傾く
+  animateDragon(yami, t, 0.8, 0.3);
+  // 火の玉(神殿のそばは安全)
+  if (ST.mode !== 'walk') return;
+  Y.cool -= dt;
+  const safe = Math.hypot(me.x - temple.x, me.z - temple.z) < 30;
+  if (Y.cool <= 0 && !safe) {
+    Y.cool = 3.2 + Math.random() * 2.2 - eggCount * 0.2;
+    const lead = 1.4, mv = me.lastV ?? [0, 0];
+    const gx = me.x + mv[0] * lead + (Math.random() - 0.5) * 3, gz = me.z + mv[1] * lead + (Math.random() - 0.5) * 3;
+    const gy = ground(gx, gz);
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.set(gx, gy + 0.15, gz); scene.add(ring);
+    const s = yami.userData.s;
+    const mouth = new THREE.Vector3(0, 16.6 * s, -21 * s).applyMatrix4(yami.matrixWorld);
+    const ball = new THREE.Mesh(fbGeo, fbMat); ball.position.copy(mouth); scene.add(ball);
+    fireballs.push({ ring, ball, from: mouth.clone(), to: new THREE.Vector3(gx, gy + 0.5, gz), t: 0, T: 1.7 });
+  }
+}
+function stepFire(dt) {
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const f = fireballs[i];
+    f.t += dt;
+    const k = Math.min(1, f.t / f.T), e = k * k;
+    f.ball.position.lerpVectors(f.from, f.to, e);
+    f.ring.scale.setScalar(1 + Math.sin(f.t * 14) * 0.08);
+    f.ring.material.opacity = 0.5 + k * 0.45;
+    if (Math.random() < 0.6) burst(f.ball.position.x, f.ball.position.y, f.ball.position.z, 0xff7a2a, 1, 0.4);
+    if (k >= 1) {
+      scene.remove(f.ring, f.ball); f.ring.material.dispose();
+      burst(f.to.x, f.to.y, f.to.z, 0xff6a20, 50, 1.4);
+      fireballs.splice(i, 1);
+      if (ST.mode === 'walk' && me.inv <= 0 && Math.hypot(me.x - f.to.x, me.z - f.to.z) < 3.0 && me.y - f.to.y < 2.5) hurt(f.to);
+    }
+  }
+}
+function hurt(from) {
+  me.hearts--; me.inv = 1.6; hurtFlash();
+  const d = Math.hypot(me.x - from.x, me.z - from.z) || 1;
+  me.x += (me.x - from.x) / d * 2; me.z += (me.z - from.z) / d * 2; me.vy = 4; me.air = true;
+  if (me.hearts <= 0) {
+    say('たおれてしまった… 神殿からやりなおし(集めたたまごはそのまま)', 5);
+    me.hearts = 3; placeAtGate();
+  } else say('あちっ！赤い輪から逃げて！', 2.5);
+  stat();
+}
+
+// 火花・きらめき(小さな箱を飛ばす)
+const sparks = [];
+const sparkGeo = new THREE.BoxGeometry(0.25, 0.25, 0.25);
+function burst(x, y, z, color, n, size = 1) {
+  for (let i = 0; i < n; i++) {
+    if (sparks.length > 400) break;
+    const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color, transparent: true }));
+    m.position.set(x, y, z); m.scale.setScalar(size * (0.6 + Math.random()));
+    scene.add(m);
+    sparks.push({ m, v: [(Math.random() - 0.5) * 8 * size, Math.random() * 7 * size, (Math.random() - 0.5) * 8 * size], life: 0.6 + Math.random() * 0.6 });
+  }
+}
+function stepSparks(dt) {
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i]; s.life -= dt;
+    s.v[1] -= 9 * dt;
+    s.m.position.x += s.v[0] * dt; s.m.position.y += s.v[1] * dt; s.m.position.z += s.v[2] * dt;
+    s.m.material.opacity = Math.min(1, s.life * 2);
+    if (s.life <= 0) { scene.remove(s.m); s.m.material.dispose(); sparks.splice(i, 1); }
+  }
+}
+
+// ------------------------------------------------ たまごがかえる
+let hatchT = 0;
+const hatchEggs = [];
+function startHatch() {
+  if (ST.mode !== 'walk') return;
+  ST.mode = 'hatch'; hatchT = 0; showButtons(); stat();
+  for (const f of fireballs) scene.remove(f.ring, f.ball);
+  fireballs.length = 0;
+  const sec = Math.round((performance.now() - startAt) / 1000);
+  const best = +(localStorage.getItem('jouto-walk:dragon-best') ?? 0);
+  if (!best || sec < best) localStorage.setItem('jouto-walk:dragon-best', sec);
+  say(`神殿にたまごがそろった！(${Math.floor(sec / 60)}分${sec % 60}秒${best && sec >= best ? `、最高 ${Math.floor(best / 60)}分${best % 60}秒` : '、最高記録'})`, 5);
+  const cx = temple.x, cz = temple.z + 26;
+  EGG_COL.forEach((c, i) => {
+    const e = makeEgg(...c), a = i / 6 * Math.PI * 2;
+    e.position.set(cx + Math.cos(a) * 4, ground(cx, cz) + 0.1, cz + Math.sin(a) * 4);
+    scene.add(e); hatchEggs.push(e);
+  });
+  Object.assign(H, { x: cx, z: cz, y: ground(cx, cz), yaw: 0 });
+  me.x = cx; me.z = cz + 12; me.yaw = 0; view.yaw = 0; view.pitch = 0.3; view.dist = 26;
+}
+function stepHatch(dt, t) {
+  hatchT += dt;
+  const cx = H.x, cz = H.z, gy = ground(cx, cz);
+  if (hatchT < 2.5) hatchEggs.forEach((e, i) => { e.rotation.z = Math.sin(t * 30 + i) * 0.15 * hatchT; });
+  else if (hatchEggs.length) {
+    for (const e of hatchEggs) { burst(e.position.x, e.position.y + 0.6, e.position.z, 0xfff0a0, 30, 1.2); scene.remove(e); }
+    hatchEggs.length = 0;
+    hikari.visible = true; Y.gone = true;
+    say('光の竜「ヒカリ」が生まれた！ヤミドラは逃げていった', 5);
+  }
+  if (hikari.visible) {
+    const k = Math.min(1, (hatchT - 2.5) / 3);
+    hikari.scale.setScalar(0.15 + 0.85 * (1 - (1 - k) ** 3));
+    hikari.position.set(cx, gy + Math.sin(k * Math.PI) * 6, cz);
+    hikari.rotation.set(0, Math.PI + t * 0.4 * (1 - k), 0);
+    animateDragon(hikari, t, k < 1 ? 1.4 : 0);
+    if (k >= 1 && $('ride').style.display !== 'block') { $('ride').style.display = 'block'; H.yaw = hikari.rotation.y; }
+  }
+  hero.position.set(me.x, ground(me.x, me.z), me.z); hero.rotation.y = Math.PI * 0 + Math.atan2(-(cx - me.x), -(cz - me.z));
+  const cp = Math.cos(view.pitch);
+  camera.position.set(me.x + Math.sin(view.yaw) * cp * view.dist, gy + 3 + Math.sin(view.pitch) * view.dist, me.z + Math.cos(view.yaw) * cp * view.dist);
+  camera.lookAt(cx, gy + 3, cz);
+}
+$('ride').addEventListener('click', startFly);
+function startFly() {
+  $('ride').style.display = 'none';
+  ST.mode = 'fly';
+  hikari.visible = true; hikari.scale.setScalar(1);
+  if (!H.x) Object.assign(H, { x: temple.x, z: temple.z + 26, yaw: 0 });
+  H.y = ground(H.x, H.z) + 3; H.speed = 0; H.pitch = 0.3;
+  // 主人公を首の付け根に乗せる
+  hikari.add(hero);
+  const s = hikari.userData.s;
+  hero.position.set(0, 13 * s, -4 * s); hero.rotation.set(0, 0, 0); hero.visible = true;
+  const P = hero.userData.parts; P.legL.rotation.set(-1.3, 0, 0.5); P.legR.rotation.set(-1.3, 0, -0.5); P.armL.rotation.x = P.armR.rotation.x = -1.0;
+  for (const r of rings) r.m.visible = true;
+  view.dist = 20; view.pitch = 0.25; view.yaw = H.yaw;
+  showButtons(); stat();
+  say('ヒカリに乗った！星の輪を 8 つくぐろう', 4);
+}
+function stepFly(dt, t) {
+  const [fx, fz] = input();
+  const climb = (hold.up || keys.has('e') ? 1 : 0) - (hold.down || keys.has('q') ? 1 : 0);
+  const boost = hold.boost || keys.has('shift');
+  const target = boost ? 30 : 16;
+  H.speed += (target - H.speed) * Math.min(1, dt * 1.5);
+  const turn = -fx * 1.3;
+  H.yaw += turn * dt;
+  const wantPitch = climb !== 0 ? climb * 0.45 : -fz * 0.45;   // スティックを上へ倒すと上昇
+  H.pitch += (wantPitch - H.pitch) * Math.min(1, dt * 3);
+  H.roll += (-turn * 0.45 - H.roll) * Math.min(1, dt * 3);
+  H.x += -Math.sin(H.yaw) * Math.cos(H.pitch) * H.speed * dt;
+  H.z += -Math.cos(H.yaw) * Math.cos(H.pitch) * H.speed * dt;
+  H.y += Math.sin(H.pitch) * H.speed * dt;
+  // 場所の外へ出たら戻るように曲げる
+  const m = 15;
+  if (H.x < B.minx + m || H.x > B.maxx - m || H.z < B.minz + m || H.z > B.maxz - m) {
+    const want = Math.atan2(-(MID.x - H.x), -(MID.z - H.z));
+    H.yaw += angleDiff(want, H.yaw) * Math.min(1, dt * 1.5);
+    H.x = Math.min(B.maxx, Math.max(B.minx, H.x)); H.z = Math.min(B.maxz, Math.max(B.minz, H.z));
+  }
+  const gy = ground(H.x, H.z);
+  if (H.y < gy + 2) { H.y = gy + 2; H.pitch = Math.max(H.pitch, 0); }
+  if (H.y > gy + 160) H.y = gy + 160;
+  hikari.position.set(H.x, H.y, H.z);
+  hikari.rotation.set(-H.pitch * 0.6, H.yaw, 0, 'YXZ');
+  hikari.rotation.z = H.roll;
+  animateDragon(hikari, t, boost ? 1.4 : 1, H.pitch < -0.1 ? 0.7 : 0.15);
+  hero.userData.parts.cape.rotation.x = 1.2 + Math.sin(t * 9) * 0.1;
+  // 星の輪
+  for (const r of rings) {
+    r.m.rotation.z += dt * 0.6;
+    if (!r.got && r.m.position.distanceTo(hikari.position) < 6) {
+      r.got = true; r.m.material.color.set(0x7ae8ff); r.m.material.transparent = true; r.m.material.opacity = 0.35;
+      burst(r.m.position.x, r.m.position.y, r.m.position.z, 0xffd75a, 40, 1.5);
+      const n = rings.filter((x) => x.got).length;
+      say(n < rings.length ? `星の輪 ${n}/${rings.length}！` : '星の輪を全部くぐった！ヒカリと森を守りぬいた。おめでとう！', 5);
+      stat();
+    }
+  }
+  // カメラ(竜の後ろ上)
+  view.yaw += angleDiff(H.yaw, view.yaw) * Math.min(1, dt * (ptrs.size ? 0 : 2));
+  const cp = Math.cos(view.pitch);
+  camera.position.set(H.x + Math.sin(view.yaw) * cp * view.dist, H.y + 3 + Math.sin(view.pitch) * view.dist, H.z + Math.cos(view.yaw) * cp * view.dist);
+  const cg = ground(camera.position.x, camera.position.z) + 1;
+  if (camera.position.y < cg) camera.position.y = cg;
+  camera.lookAt(H.x, H.y + 2, H.z);
+}
+
+// ------------------------------------------------ 矢印(いちばん近い目当て)
+function stepCompass() {
+  let tx, tz, label;
+  if (ST.mode === 'walk' && eggCount < 6) {
+    let bd = Infinity;
+    for (const e of eggs) if (!e.got) { const d = Math.hypot(e.x - me.x, e.z - me.z); if (d < bd) { bd = d; tx = e.x; tz = e.z; } }
+    label = `たまごまで ${Math.round(bd)}m`;
+  } else if (ST.mode === 'walk') { tx = temple.x; tz = temple.z; label = `神殿まで ${Math.round(Math.hypot(tx - me.x, tz - me.z))}m`; }
+  else if (ST.mode === 'fly') {
+    let bd = Infinity;
+    for (const r of rings) if (!r.got) { const d = r.m.position.distanceTo(hikari.position); if (d < bd) { bd = d; tx = r.m.position.x; tz = r.m.position.z; } }
+    label = bd < Infinity ? `星の輪まで ${Math.round(bd)}m` : '';
+  }
+  const on = tx !== undefined;
+  $('compass').style.display = on ? 'flex' : 'none'; $('dist').textContent = on ? label : '';
+  if (!on) return;
+  const ox = ST.mode === 'fly' ? H.x : me.x, oz = ST.mode === 'fly' ? H.z : me.z;
+  const dx = tx - ox, dz = tz - oz;
+  const fwdx = -Math.sin(view.yaw), fwdz = -Math.cos(view.yaw), rx = Math.cos(view.yaw), rz = -Math.sin(view.yaw);
+  const ang = Math.atan2(dx * rx + dz * rz, dx * fwdx + dz * fwdz);
+  $('arrow').style.transform = `rotate(${ang}rad)`;
+}
+
+// ------------------------------------------------ はじまり
+function placeAtGate() {
+  const e = kodomo.entrance() ?? { x: temple.x, z: temple.z + 30 };
+  me.x = e.x; me.z = e.z;
+  // いちばん近いたまごの方を向いて始める
+  const n = eggs.filter((g) => !g.got).sort((a, b) => Math.hypot(a.x - e.x, a.z - e.z) - Math.hypot(b.x - e.x, b.z - e.z))[0] ?? temple;
+  me.yaw = view.yaw = Math.atan2(-(n.x - e.x), -(n.z - e.z));
+  me.y = ground(me.x, me.z); me.air = false; me.vy = 0;
+}
+placeAtGate();
+Y.x = me.x + 60; Y.z = me.z;
+if (Q.has('eggs')) { const n = Math.min(6, +Q.get('eggs') || 6); for (const e of eggs.slice(0, n)) { e.got = true; e.g.visible = false; } eggCount = n; }
+stat(); showButtons();
+$('start').disabled = false; $('start').textContent = 'はじめる';
+const begin = () => {
+  $('title').style.display = 'none';
+  say('ヤミドラが目をさました！光の柱を目指してたまごを探そう', 5);
+  if (Q.has('ride')) { startHatch(); hatchT = 9; stepHatch(0.01, 0); startFly(); }
+};
+$('start').addEventListener('click', begin);
+if (Q.has('skip') || Q.has('ride')) begin();
+
+// ------------------------------------------------ 描画
+let prev = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  const t = now / 1000;
+  const playing = $('title').style.display === 'none';
+  const px = me.x, pz = me.z;
+  if (ST.mode === 'walk') {
+    if (playing) stepWalk(dt); else { stepWalk(0); }
+    me.lastV = dt > 0 ? [(me.x - px) / dt, (me.z - pz) / dt] : [0, 0];
+  } else if (ST.mode === 'hatch') stepHatch(dt, t);
+  else stepFly(dt, t);
+  if (playing) { stepYami(dt, t); stepFire(dt); } else { yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 0.8); }
+  stepSparks(dt);
+  stepCompass();
+  // たまご・浮島・光の粒
+  for (const e of eggs) if (!e.got) { e.egg.rotation.y = t * 0.8; e.egg.position.y = 0.6 + Math.sin(t * 2 + e.x) * 0.25; }
+  for (const s of islands) s.m.position.y = s.y0 + Math.sin(t * 0.4 + s.ph) * 1.5;
+  const focus = ST.mode === 'fly' ? hikari.position : hero.getWorldPosition(new THREE.Vector3());
+  motes.position.set(focus.x, focus.y - 5, focus.z);
+  motes.rotation.y = t * 0.03;
+  sky.position.copy(camera.position);
+  // 影は見ている範囲だけ
+  const r = ST.mode === 'fly' ? 90 : 40;
+  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 900 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.target.position.copy(focus);
+  sun.position.set(focus.x - 220, focus.y + 160, focus.z - 120);
+  kodomo.step(dt, now, true);
+  if (toastT > 0 && (toastT -= dt) <= 0) $('toast').style.opacity = 0;
+  renderer.render(scene, camera);
+});
