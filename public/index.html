@@ -459,6 +459,11 @@
   #down { display:none; right:calc(108px + env(safe-area-inset-right)); bottom:186px;
     width:66px; height:66px; font-size:12px; }
   body.touch.flying #down { display:grid; }
+  /* 重機の運転中だけ出す。押している間、スティックの上下がその関節に切り替わる */
+  #op-arm, #op-bkt { display:none; right:calc(108px + env(safe-area-inset-right)); width:66px; height:66px; font-size:12px; }
+  #op-arm { bottom:270px; } #op-bkt { bottom:186px; }
+  body.touch.operating #op-arm, body.touch.operating #op-bkt { display:grid; }
+  #op-arm.on, #op-bkt.on { background:rgba(232,100,47,.75); }
   body.flying #jump { background:rgba(232,100,47,.62); }
   #pause { left:calc(16px + env(safe-area-inset-left)); top:calc(14px + env(safe-area-inset-top));
     width:44px; height:44px; font-size:16px; }
@@ -572,7 +577,7 @@
     <kbd>Space</kbd> <b>長押しで飛行</b>（<kbd>Space</kbd> 上昇 ／ <kbd>Shift</kbd> 下降 ／ <b>見上げ・見下ろした方へ進む</b>）<br>
     マウス（効かなければドラッグ）で見回す ／ <kbd>Esc</kbd> でポーズ<br>
     <b>光の柱</b>に近づくとシーサーを保護できる ／ <kbd>F</kbd> 水辺で<b>釣り</b>・虫や生き物を<b>図鑑に載せる</b><br>
-    工事現場の<b>ショベル</b>に <kbd>E</kbd> で乗る（<kbd>A</kbd><kbd>D</kbd> 旋回 ／ <kbd>W</kbd><kbd>S</kbd> ブーム ／ <kbd>Space</kbd> で掘る）<br>
+    工事現場の<b>ショベル</b>に <kbd>E</kbd> で乗る（<kbd>A</kbd><kbd>D</kbd> 旋回 ／ <kbd>W</kbd><kbd>S</kbd> ブーム ／ <kbd>I</kbd><kbd>K</kbd> アーム ／ <kbd>J</kbd><kbd>L</kbd> バケット ／ <kbd>Space</kbd> で掘る）<br>
     <kbd>H</kbd> <b>想定区域</b>（津波・高潮・洪水・土砂）／ <kbd>Z</kbd> 図鑑／ <kbd>P</kbd> <b>空の実機</b>／ <kbd>M</kbd> <b>箱庭</b><br>
     <kbd>T</kbd> 時間帯 ／ <kbd>Y</kbd> 天気（ふだんは<b>那覇のいま</b>の時刻と天気）／ <kbd>G</kbd> <b>現在地(GPS)</b>で本当に歩く
   </div>
@@ -687,6 +692,8 @@
     <div id="stick"><div id="knob"></div></div>
     <button class="tbtn" id="jump">ジャンプ</button>
     <button class="tbtn" id="down">おりる</button>
+    <button class="tbtn" id="op-arm">アーム</button>
+    <button class="tbtn" id="op-bkt">バケット</button>
     <button class="tbtn" id="pause">⏸</button>
   </div>
 </div>
