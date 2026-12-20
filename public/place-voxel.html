@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ボクセルの街</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bcd9ea; font-family: system-ui, sans-serif; touch-action: none; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 8px; top: 8px; background: #fffc; border-radius: 10px; padding: 6px 10px; color: #23343f; text-shadow: 0 1px 0 #fff8; pointer-events: none; }
+  #hud h1 { font-size: 18px; margin: 0 0 2px; }
+  #hud p { font-size: 12px; margin: 0; opacity: .8; }
+  #zones { position: fixed; left: 8px; right: 8px; bottom: 10px; display: flex; gap: 6px; overflow-x: auto; }
+  #zones button { flex: none; border: 0; border-radius: 16px; padding: 7px 12px; background: #fffd; color: #23343f; font-size: 13px; box-shadow: 0 1px 4px #0002; }
+  #toast { position: fixed; left: 50%; top: 58px; transform: translateX(-50%); max-width: 86vw; background: #fffe; border-radius: 10px;
+    padding: 8px 12px; font-size: 13px; box-shadow: 0 2px 8px #0003; opacity: 0; transition: opacity .4s; pointer-events: none; }
+  #places { position: fixed; right: 10px; top: 42px; display: flex; flex-direction: column; gap: 4px; }
+  #places a { background: #fffd; border-radius: 12px; padding: 4px 9px; font-size: 12px; color: #23343f; text-decoration: none; text-align: center; }
+  #back { position: fixed; right: 10px; top: 10px; background: #fffd; border-radius: 14px; padding: 6px 10px; font-size: 12px; color: #23343f; text-decoration: none; }
+</style>
+</head>
+<body>
+<div id="hud"><h1>ボクセルの街</h1><p id="msg">読み込み中…</p></div>
+<a id="back" href="./">城東小あるきへ</a>
+<div id="toast"></div>
+<div id="zones"></div>
+<div id="places"><a href="?place=shuri">首里城</a><a href="?place=kokusai">国際通り</a><a href="kodomo-voxel.html">こどもの国</a></div>
+<script type="module" src="./place_voxel_page.js"></script>
+</body>
+</html>
