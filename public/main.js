@@ -6,6 +6,7 @@ import { createRealNaha } from './realnaha.js';
 import { createNearGround, patchNearGround } from './nearground.js';
 import { createZoo } from './zoo.js';
 import { createKodomo } from './kodomo.js';
+import { makeExcavator, poseExcavator, excavatorCycle, excavatorStats, lowestY, LIMITS as EXC_LIMITS, CAB_EYE, BUCKET_LOAD, REST_POSE } from './excavator.js';
 import { loadTransit, jstNow, yuiTrains, busShapes, busTrips } from './transit_live.js';
 import { makeYuiTrain, makeLiveBus } from './transit_models.js';
 
@@ -3611,6 +3612,7 @@ function addMachines(t, sites) {
     // 多く見えると嘘になる(6000m2 以上の面で 0.3 だと、読み込み6枚で1〜2台)
     const kind = s.area >= 6000 && t.rnd() < 0.3 ? 'crane' : 'excavator';
     const g = kind === 'crane' ? makeCrawlerCrane() : makeExcavator();
+    if (kind === 'excavator' && !EXC_STATS_LOGGED) { EXC_STATS_LOGGED = true; const s = excavatorStats(g); console.log(`ショベル1台: メッシュ ${s.meshes}個・三角形 ${s.triangles}`); }
     g.position.set(x, groundAt(x, z), z);
     g.rotation.y = t.rnd() * Math.PI * 2;
     g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
@@ -3655,6 +3657,8 @@ function addMachines(t, sites) {
  * 世界の鉛直に垂れるのはそのおかげなので、**ブームは起こさない**
  * (起こすとフックが先端から離れる)。旋回と巻き上げだけ動かす。
  */
+let EXC_STATS_LOGGED = false;
+let EXC_FIX = null;                // 検証用: 作業サイクルの時刻を固定する(dbg.excFix)
 const MACH_R2 = 220 * 220;        // これより遠い重機は動かさない
 function stepMachines(dt) {
   if (!machines.length) return;
@@ -3666,17 +3670,18 @@ function stepMachines(dt) {
     const p = m.parts;
     if (!p) continue;
     if (m.kind === 'excavator') {
-      // 掘る→旋回して放す→戻る、をひと続きの周期にする。
-      // **下げる側だけ振れを半分にする。** 地形は掘れないので、対称に振ると
-      // バケットが地面の 0.64m 下まで潜って丸ごと埋まる(実測)。半分にすると
-      // 歯先が 0.21m 噛むだけで止まり、掘っているようには見えたまま
-      const c = (m.phase * 0.22) % 1;
-      const s = Math.sin(c * Math.PI * 2);
-      const dig = s < 0 ? s * 0.5 : s;
-      p.swing.rotation.y = Math.sin(c * Math.PI * 2 - 1.2) * 0.85;
-      p.boom.rotation.x = -1.25 + dig * 0.22;
-      p.arm.rotation.x = 1.55 - dig * 0.40;
-      p.bucket.rotation.x = 0.35 + dig * 0.55;
+      // 掘る→旋回して放す→戻る の作業サイクル(約17.6秒)。excavator.js の excavatorCycle が
+      // 歯先の軌道から関節角を逆算するので、歯が地面をなぞる。
+      // 地面は掘れないため、バケットのどこも接地面より 0.2m 以上は潜らせない(従来は 0.21m)。
+      // 掘る場所の実際の地面が機体の足元とずれている分は dy で足す
+      // (整地の許容は半径3mで±0.8m。5m先ではもっとずれる)。急に変わらないよう均す
+      m.cyc = (m.cyc ?? m.phase * 3) + dt;
+      m.dir ??= Math.sin(m.phase * 91) > 0 ? 1 : -1;
+      const ry = m.g.rotation.y, gy = m.g.position.y;      // 掘る場所は旋回0のとき機体の正面5m
+      const gx = m.g.position.x - Math.sin(ry) * 5, gz = m.g.position.z - Math.cos(ry) * 5;
+      const dyT = Math.max(-0.8, Math.min(0.8, groundAt(gx, gz) - gy));
+      m.dy = (m.dy ?? dyT) + (dyT - (m.dy ?? dyT)) * Math.min(1, dt * 1.5);
+      poseExcavator(m.g, excavatorCycle(EXC_FIX != null ? EXC_FIX : m.cyc, m.dy, m.dir));
     } else if (m.kind === 'crane') {
       p.swing.rotation.y = Math.sin(m.phase * 0.12) * 0.7;
       // 巻き上げ・巻き下ろし。ワイヤはフックの下げ幅ぶん伸ばす
@@ -3709,89 +3714,14 @@ function stepMachines(dt) {
 //   1. クレーンの boom.rotation.x が -1.0 で、ブームが**地中 13m まで刺さって
 //      いた**。フックの置き場所 (0, 1.0+15.14, -1.7-9.72) が +1.0 のときの
 //      先端と小数点以下まで一致するので、符号だけの取り違え。+1.0 に直した
-//   2. ショベルの初期姿勢でバケットが**空中 5.3m** にあった(契約は
+//   2. (旧ショベル。いまは excavator.js に作り直した) 初期姿勢でバケットが**空中 5.3m** にあった(契約は
 //      「バケットを地面近くに下ろした待機の形」)。この腕の長さだと、
 //      バケットが接地するにはブームがほぼ水平まで下りる必要がある
 //      (ブーム先端の高さ 1.75+4.2cosθ が 3.25m 以下、つまり |θ|>=1.21)。
 //      θb=-1.25 / θa=1.55 / θc=0.35 にしてバケット下端 0.11m・総高 3.10m。
 //      この姿勢を stepMachines の振れ幅の中心にしている
 
-// 油圧ショベル (0.25m3級) クローラ全長3.6m / 全幅2.4m / 旋回体幅2.3m / ブーム4.2m / アーム2.2m
-function makeExcavator() {
-  const group = new THREE.Group();
-  group.userData.parts = {};
-
-  const matYellow = new THREE.MeshLambertMaterial({ color: 0xe8b423 });
-  const matBlack = new THREE.MeshLambertMaterial({ color: 0x3a3a3c });
-  const matWindow = new THREE.MeshLambertMaterial({ color: 0x1e2a30 });
-
-  const crawlerGroup = new THREE.Group();
-  group.add(crawlerGroup);
-
-  const trackGeo = new THREE.BoxGeometry(0.5, 0.75, 3.6);
-  const trackL = new THREE.Mesh(trackGeo, matBlack);
-  trackL.position.set(-0.95, 0.375, 0);
-  const trackR = new THREE.Mesh(trackGeo, matBlack);
-  trackR.position.set(0.95, 0.375, 0);
-  const baseGeo = new THREE.BoxGeometry(1.2, 0.6, 2.0);
-  const baseCenter = new THREE.Mesh(baseGeo, matBlack);
-  baseCenter.position.set(0, 0.45, 0);
-  crawlerGroup.add(trackL, trackR, baseCenter);
-
-  const swing = new THREE.Group();
-  swing.position.set(0, 0.75, 0);
-  group.add(swing);
-  group.userData.parts.swing = swing;
-
-  const swingBodyGeo = new THREE.BoxGeometry(2.3, 1.5, 2.9);
-  const swingBody = new THREE.Mesh(swingBodyGeo, matYellow);
-  swingBody.position.set(0, 0.75, 0.1);
-  const cabGeo = new THREE.BoxGeometry(1.0, 1.6, 1.6);
-  const cab = new THREE.Mesh(cabGeo, matYellow);
-  cab.position.set(-0.65, 1.55, -0.6);
-  const winGeo = new THREE.BoxGeometry(0.9, 0.7, 1.65);
-  const win = new THREE.Mesh(winGeo, matWindow);
-  win.position.set(-0.65, 1.9, -0.6);
-  swing.add(swingBody, cab, win);
-
-  const boom = new THREE.Group();
-  boom.position.set(0.3, 1.0, -0.5);
-  boom.rotation.x = -1.25;              // 検分で直した(元は -0.5 でバケットが空中)
-  swing.add(boom);
-  group.userData.parts.boom = boom;
-
-  const boomGeo = new THREE.BoxGeometry(0.4, 4.2, 0.5);
-  const boomMesh = new THREE.Mesh(boomGeo, matYellow);
-  boomMesh.position.set(0, 2.1, 0);
-  boom.add(boomMesh);
-
-  const arm = new THREE.Group();
-  arm.position.set(0, 4.2, 0);
-  arm.rotation.x = 1.55;                // 同上(元は -1.0)
-  boom.add(arm);
-  group.userData.parts.arm = arm;
-
-  const armGeo = new THREE.BoxGeometry(0.3, 2.2, 0.3);
-  const armMesh = new THREE.Mesh(armGeo, matYellow);
-  armMesh.position.set(0, -1.1, 0);
-  arm.add(armMesh);
-
-  const bucket = new THREE.Group();
-  bucket.position.set(0, -2.2, 0);
-  bucket.rotation.x = 0.35;             // 同上(元は 0.5)
-  arm.add(bucket);
-  group.userData.parts.bucket = bucket;
-
-  const bucketBaseGeo = new THREE.BoxGeometry(0.9, 0.8, 0.6);
-  const bucketBase = new THREE.Mesh(bucketBaseGeo, matBlack);
-  bucketBase.position.set(0, -0.4, 0);
-  const toothGeo = new THREE.BoxGeometry(0.9, 0.1, 0.3);
-  const tooth = new THREE.Mesh(toothGeo, matBlack);
-  tooth.position.set(0, -0.85, -0.15);
-  bucket.add(bucketBase, tooth);
-
-  return group;
-}
+// 油圧ショベル (0.25〜0.3m3 級) は excavator.js へ移した(シリンダとリンクつき)。
 
 // クローラクレーン (25t吊り級) クローラ全長5.0m / 全幅3.2m / ブーム18m
 function makeCrawlerCrane() {
@@ -6089,6 +6019,15 @@ if (TOUCH) {
   el.addEventListener('touchend', endTouch);
   el.addEventListener('touchcancel', endTouch);
 
+  // 運転中の画面ボタン。押している間だけスティック上下の宛先がアーム/バケットになる
+  for (const [id, mode] of [['op-arm', 'arm'], ['op-bkt', 'bucket']]) {
+    const b = $(id);
+    if (!b) continue;
+    const on = (e) => { e.preventDefault(); opTouchMode = mode; b.classList.add('on'); };
+    const off = (e) => { e.preventDefault(); if (opTouchMode === mode) opTouchMode = null; b.classList.remove('on'); };
+    b.addEventListener('touchstart', on, { passive: false });
+    for (const ev of ['touchend', 'touchcancel']) b.addEventListener(ev, off, { passive: false });
+  }
   $('jump')?.addEventListener('touchstart', (e) => { e.preventDefault(); jumpDown(); },
     { passive: false });
   for (const ev of ['touchend', 'touchcancel']) {
@@ -6887,7 +6826,8 @@ function updateRideUI() {
     const n = dump?.load ?? 0;
     set('油圧ショベル',
         opLoad ? `土をすくっている — ダンプの上で放す（${n}/${OP_BED_FULL}）`
-               : `A D 旋回 ／ W S ブーム ／ ${TOUCH ? 'ボタン' : 'Space'} で掘る`,
+               : TOUCH ? '左スティック 旋回・ブーム ／ アーム・バケットを押しながら上下 ／ ジャンプで掘る'
+                     : 'A D 旋回 ／ W S ブーム ／ I K アーム ／ J L バケット ／ Space で掘る',
         '降りる');
   } else if (opBoard) {
     set('油圧ショベル', '動かせます', '乗る');
@@ -7665,8 +7605,9 @@ const OP_FLOOR = 4.0;          // 足元からこれ以上は掘り下げない(
 const OP_BED_FULL = 6;         // ダンプの荷台がいっぱいになる杯数
 const OP_PAY = 900;            // いっぱいにしたときの日当(円)
 const OP_SWING = 0.9;          // 旋回の速さ(rad/s)
-const OP_BOOM = 0.55;          // ブームの速さ(rad/s)
-const OP_BOOM_RANGE = [-1.45, -0.55];
+const OP_BOOM = 0.5;           // ブームの速さ(rad/s)。実機は全行程 約3秒
+const OP_ARM = 0.8;            // アーム
+const OP_BUCKET = 1.1;         // バケット(いちばん軽くて速い)
 
 let operating = null;          // 動かしている重機
 let opReturn = null;           // 降りたときに戻る場所
@@ -7674,13 +7615,14 @@ let opFloor = -Infinity;       // 掘り下げの下限(標高)
 let opLoad = 0;                // バケットに載っている土(0か1)
 let opLoadMesh = null;
 let opBoard = null;            // 近くにある乗り込める重機
+let opTouchMode = null;        // 押している画面ボタン('arm'|'bucket')。スティック上下の宛先
 
 /** バケットの歯先の世界座標。掘る場所も放す場所もここで決まる。 */
 function bucketTip(m) {
-  const b = m.parts?.bucket;
-  if (!b) return null;
-  b.updateMatrixWorld(true);
-  return b.localToWorld(new THREE.Vector3(0, -0.85, -0.15));
+  const t = m.parts?.tip;
+  if (!t) return null;
+  t.updateWorldMatrix(true, false);
+  return t.getWorldPosition(new THREE.Vector3());
 }
 
 /** 運転席の世界座標。旋回体の子なので、旋回すれば一緒に回る。 */
@@ -7688,11 +7630,10 @@ function cabAt(m) {
   const s = m.parts?.swing;
   if (!s) return null;
   s.updateMatrixWorld(true);
-  // 運転席の中。キャビンは旋回体の -0.65/1.55 に高さ1.6mの箱なので、
-  // その中の目の高さ。**箱の中から見ても壁は邪魔にならない**
-  // (BoxGeometry の既定 FrontSide は内側から面が消える。車内で踏んだ性質が
-  // ここでは味方になる)
-  return s.localToWorld(new THREE.Vector3(-0.65, 1.85, -0.6));
+  // 運転席の中(座った目の高さ。地上 2.0m)。キャブは旋回体の子なので旋回すれば
+  // 一緒に回る。**箱の中から見ても壁は邪魔にならない**
+  // (BoxGeometry の既定 FrontSide は内側から面が消える。車内で踏んだ性質がここでは味方になる)
+  return s.localToWorld(new THREE.Vector3(...CAB_EYE));
 }
 
 function boardMachine(m = opBoard) {
@@ -7706,7 +7647,8 @@ function boardMachine(m = opBoard) {
   stopFishing(null);
   player.vy = 0; player.onGround = true;
   document.body.classList.add('riding');    // 移動スティックを隠す(バスと同じ)
-  say(`ショベルに乗った — ${TOUCH ? 'ボタン' : 'Space'} で掘る`);
+  document.body.classList.add('operating');   // アーム・バケットの画面ボタンを出す
+  say(`ショベルに乗った — ${TOUCH ? 'ジャンプ' : 'Space'} で掘る`);
   updateRideUI();
 }
 
@@ -7716,7 +7658,8 @@ function leaveMachine() {
   operating = null; opReturn = null;
   if (opLoadMesh) { opLoadMesh.parent?.remove(opLoadMesh); disposeTree(opLoadMesh); opLoadMesh = null; }
   opLoad = 0;
-  document.body.classList.remove('riding');
+  document.body.classList.remove('riding', 'operating');
+  opTouchMode = null;
   player.x = back.x; player.z = back.z;
   player.y = supportY(back.x, back.z) + EYE;
   player.yaw = back.yaw; player.pitch = back.pitch;
@@ -7728,9 +7671,9 @@ function leaveMachine() {
 /** バケットに土を載せる／降ろす見た目。 */
 function setBucketLoad(on) {
   if (on && !opLoadMesh) {
-    opLoadMesh = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.45, 0.5),
+    opLoadMesh = new THREE.Mesh(new THREE.BoxGeometry(...BUCKET_LOAD.size),
       new THREE.MeshLambertMaterial({ color: 0x8f6a52 }));
-    opLoadMesh.position.set(0, -0.42, 0);
+    opLoadMesh.position.set(...BUCKET_LOAD.pos);
     opLoadMesh.castShadow = true;
     operating.parts.bucket.add(opLoadMesh);
   } else if (!on && opLoadMesh) {
@@ -7816,21 +7759,39 @@ function digAction() {
 function stepOperate(dt) {
   if (!operating) return;
   const p = operating.parts;
-  let sw = 0, bm = 0;
+  let sw = 0, bm = 0, am = 0, bk = 0;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) sw += 1;
   if (keys.has('KeyD') || keys.has('ArrowRight')) sw -= 1;
   if (keys.has('KeyW') || keys.has('ArrowUp')) bm += 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) bm -= 1;
+  // アームとバケットは I/K と J/L(空いているキー。E F H P Q X Z M T は別の用途)。
+  // I=アームを出す K=引く / J=バケットを起こす(すくう) L=開く(放す)
+  if (keys.has('KeyI')) am += 1;
+  if (keys.has('KeyK')) am -= 1;
+  if (keys.has('KeyJ')) bk -= 1;
+  if (keys.has('KeyL')) bk += 1;
   if (stick) {                                  // タッチはスティックで同じ操作
     if (Math.abs(stick.dx) > 6) sw -= stick.dx / STICK_R;
-    if (Math.abs(stick.dy) > 6) bm -= stick.dy / STICK_R;
+    if (Math.abs(stick.dy) > 6) {
+      // スティックの上下は、押している画面ボタンの関節を動かす(何も押さなければブーム)
+      const v = -stick.dy / STICK_R;
+      if (opTouchMode === 'arm') am += v; else if (opTouchMode === 'bucket') bk -= v; else bm += v;
+    }
   }
-  p.swing.rotation.y += sw * OP_SWING * dt;
-  p.boom.rotation.x = Math.min(OP_BOOM_RANGE[1], Math.max(OP_BOOM_RANGE[0],
-    p.boom.rotation.x + bm * OP_BOOM * dt));
-  // アームはブームに連れて動かす。3本を別々に操らせると難しすぎる
-  p.arm.rotation.x = 1.55 - (p.boom.rotation.x + 1.25) * 0.9;
-  p.bucket.rotation.x = 0.35 + (p.boom.rotation.x + 1.25) * 0.5;
+  const g = operating.g;
+  const pose0 = g.userData.pose ?? REST_POSE;
+  const pose = { swing: pose0.swing + sw * OP_SWING * dt, boom: pose0.boom + bm * OP_BOOM * dt,
+                 arm: pose0.arm + am * OP_ARM * dt, bucket: pose0.bucket + bk * OP_BUCKET * dt };
+  // 地面は掘れない(digGround は高さを下げるだけ)ので、バケットが接地面より 0.25m 以上
+  // 潜る動きは受け付けない。上へ逃げる動きは許す
+  poseExcavator(g, pose);
+  g.updateMatrixWorld(true);
+  const low = bucketTip(operating);
+  if (low && low.y < groundAt(low.x, low.z) - 0.25 && low.y < (operating.lastTipY ?? 1e9) - 1e-4) {
+    poseExcavator(g, pose0);
+    g.updateMatrixWorld(true);
+  }
+  operating.lastTipY = bucketTip(operating)?.y;
 
   const cab = cabAt(operating);
   if (cab) { player.x = cab.x; player.y = cab.y; player.z = cab.z; }
@@ -8374,6 +8335,32 @@ function tick() {
       const tx = best.position.x + fx * off, tz = best.position.z + fz * off, ty = best.position.y + (train ? 0.3 : 1.5);
       camera.position.set(tx + fx * D * 1.5 + fz * D * 0.8, ty + (train ? 1.8 : 0.6), tz + fz * D * 1.5 - fx * D * 0.8);
       const dx = tx - camera.position.x, dy = ty - camera.position.y, dz = tz - camera.position.z;
+      camera.rotation.set(Math.atan2(dy, Math.hypot(dx, dz)), Math.atan2(-dx, -dz), 0, 'YXZ');
+    }
+  }
+
+  // 見た目の確認用(読むだけ): ?look=excavator で、いちばん近いショベルを真横から眺める。
+  // ?cyc=秒 で作業サイクルの時刻を固定、?lookop=rear|iso で向きを変える
+  if (LOOK_AT === 'excavator') {
+    if (qs.has('cyc')) EXC_FIX = +qs.get('cyc');
+    let best = null, bd = 1e9;
+    for (const m of machines) {
+      if (m.kind !== 'excavator') continue;
+      const d = Math.hypot(m.g.position.x - player.x, m.g.position.z - player.z);
+      if (d < bd) { bd = d; best = m; }
+    }
+    if (best) {
+      const g = best.g, ry = g.rotation.y + (best.parts.swing.rotation.y);
+      const v = qs.get('lookop') ?? 'side';
+      // 機体(旋回体)の右手方向 = (cos ry, -sin ry)、前方 = (-sin ry, -cos ry)
+      const rx = Math.cos(ry), rz = -Math.sin(ry), fx = -Math.sin(ry), fz = -Math.cos(ry);
+      const D = 15, ty = g.position.y + 1.6;
+      const tx = g.position.x + fx * 2.2, tz = g.position.z + fz * 2.2;
+      let cx = tx + rx * D, cz = tz + rz * D, cy = ty + 1.0;
+      if (v === 'rear') { cx = g.position.x - fx * 12; cz = g.position.z - fz * 12; }
+      if (v === 'iso') { cx = tx + (rx + fx) * D * 0.7; cz = tz + (rz + fz) * D * 0.7; cy = ty + 4; }
+      camera.position.set(cx, cy, cz);
+      const dx = tx - cx, dy = ty - cy, dz = tz - cz;
       camera.rotation.set(Math.atan2(dy, Math.hypot(dx, dz)), Math.atan2(-dx, -dz), 0, 'YXZ');
     }
   }
@@ -9529,7 +9516,8 @@ window.dbg = { dio, player, seesaa, groundAt, supportY, blocked, onRoad, rstore,
   stepUnderwater, get underwater() { return wasUnder; }, stepWaves, WAVE, bakeMap, buildApron, seesaaGroup,
   // 工事(検証用)。可動部の姿勢をそのまま読める
   machines, stepMachines, siteAreasOf, addFences, addMachines,
-  makeExcavator, makeCrawlerCrane, makeDumpTruck,
+  makeExcavator, makeCrawlerCrane, makeDumpTruck, poseExcavator, excavatorCycle, excavatorStats,
+  excFix: (t) => { EXC_FIX = t; },
   // 釣りと持ち物(検証用)。当たりを待たずに合わせられる
   get fishing() { return fishing; }, fishAction, stepFishing, castTarget,
   waterKindAt, landFish, stopFishing, updateFishUI, FISH,
