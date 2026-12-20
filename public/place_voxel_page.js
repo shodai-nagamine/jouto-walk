@@ -3,9 +3,9 @@
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 // 右下の「歩く」で歩くモード(place_walk.js)。?walk を付けると歩くモードで始まる。
 import * as THREE from './lib/three.module.js';
-import { createPlace, PLACES } from './place_voxel.js?v=4';
+import { createPlace, PLACES } from './place_voxel.js?v=5';
 import { createPeople } from './place_people.js?v=4';
-import { createWalker } from './place_walk.js?v=4';
+import { createWalker } from './place_walk.js?v=5';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
