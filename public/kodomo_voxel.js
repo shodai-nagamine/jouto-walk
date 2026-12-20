@@ -32,10 +32,10 @@ function say(text) { toast.textContent = text; toast.style.opacity = 1; toastT =
 // 当たり判定(柵・建物)。向きのある長方形 {cx,cz,hw,hd,c,s}
 const solids = [];
 // 歩くモードの子ども
-const me = { x: 0, z: 0, y: 0, yaw: 0, walking: false, ph: 0 };
+const me = { x: 0, z: 0, y: 0, vy: 0, air: false, yaw: 0, walking: false, ph: 0 };
 const kodomo = createKodomo({
   scene, voxel: true, say,
-  addSolid(cx, cz, w, d, yaw) { solids.push({ cx, cz, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw) }); },
+  addSolid(cx, cz, w, d, yaw, top) { solids.push({ cx, cz, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), top: top ?? Infinity }); },
   maxAniso: renderer.capabilities.getMaxAnisotropy(),
   getPlayer: () => (me.walking ? me : { x: 1e9, z: 1e9 }),   // 眺めているときは動物がこちらを向かない
 });
@@ -182,7 +182,11 @@ function makeKid() {
 }
 const kid = makeKid(); kid.visible = false; scene.add(kid);
 const keys = new Set();
-addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));
+addEventListener('keydown', (e) => { keys.add(e.key.toLowerCase()); if (e.key === ' ' && me.walking) { e.preventDefault(); jump(); } });
+/** ジャンプ(地面にいるときだけ。高さ約 1.5m で柵も跳び越えられる) */
+function jump() { if (!me.air) { me.vy = 5.4; me.air = true; } }
+const jumpBtn = document.getElementById('jump');
+jumpBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 const knob = document.getElementById('knob'), pad = document.getElementById('pad');
@@ -192,7 +196,8 @@ function setWalking(on) {
   me.walking = on; kid.visible = on;
   walkBtn.textContent = on ? '眺める' : '歩く';
   pad.style.display = on ? 'block' : 'none';
-  document.getElementById('msg').textContent = on ? 'スティック・WASD で歩く' : '動物をタップすると紹介が出ます';
+  jumpBtn.style.display = on ? 'block' : 'none';
+  document.getElementById('msg').textContent = on ? 'スティック・WASD で歩く、ジャンプ・スペースで跳ぶ' : '動物をタップすると紹介が出ます';
   if (on) {
     // 眺めていた場所の近くの園路から歩き始める(初回は入口)
     const e = me.x ? null : kodomo.entrance();
@@ -206,6 +211,7 @@ walkBtn.addEventListener('click', () => setWalking(!me.walking));
 /** 柵・建物から押し出す(半径 r) */
 function collide(r = 0.3) {
   for (const b of solids) {
+    if (me.y > b.top) continue;            // 跳び越えている
     const dx = me.x - b.cx, dz = me.z - b.cz;
     if (Math.abs(dx) > b.hw + b.hd + 1 && Math.abs(dz) > b.hw + b.hd + 1) continue;
     // 長方形の local 座標(addSolid と同じ回し方)
@@ -241,7 +247,13 @@ function stepWalk(dt) {
   const sw = Math.sin(me.ph) * 0.7 * Math.min(1, L);
   P.legL.rotation.x = sw; P.legR.rotation.x = -sw; P.armL.rotation.x = -sw * 0.8; P.armR.rotation.x = sw * 0.8;
   const gy = kodomo.groundAt(me.x, me.z) ?? me.y;
-  me.y += (gy - me.y) * Math.min(1, dt * 14);   // 0.5m の段はすっと上り下りする
+  if (me.air) {
+    me.vy -= 13 * dt; me.y += me.vy * dt;
+    if (me.y <= gy && me.vy < 0) { me.y = gy; me.vy = 0; me.air = false; }
+    // 空中は脚をそろえて腕を上げる
+    P.legL.rotation.x = 0.5; P.legR.rotation.x = -0.3; P.armL.rotation.x = P.armR.rotation.x = -2.6;
+  } else if (gy < me.y - 0.6) { me.air = true; me.vy = 0; }    // 段から落ちる
+  else me.y += (gy - me.y) * Math.min(1, dt * 14);   // 0.5m の段はすっと上り下りする
   kid.position.set(me.x, me.y, me.z);
   kid.rotation.y += (((me.yaw - kid.rotation.y + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI) * Math.min(1, dt * 10);
   // 後ろから追うカメラ(ゆっくり背中側へ回り込む)
