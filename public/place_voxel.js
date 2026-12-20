@@ -10,7 +10,7 @@
 // 共通部品は voxel.js(VoxelBuilder / voxelTree)だけを使い、kodomo.js には触らない。
 import * as THREE from './lib/three.module.js';
 import { VoxelBuilder, voxelMat, voxelTree, hash3 } from './voxel.js';
-import { LANDMARKS } from './place_landmarks.js?v=5';
+import { LANDMARKS, tsuboyaSites } from './place_landmarks.js?v=6';
 
 const TILE = 1000, HALF = TILE / 2;
 const VC = 2, VH = 0.5;            // 地形の箱: 横 2m・高さ 0.5m
@@ -70,6 +70,8 @@ export const PLACES = {
     mode: 'city',
     sea: true,
     extra: './data/place_naminoue_x.json',   // tools/fetch_place_extra.py(OSM の砂浜・境内の建物)
+    // 作り直す建物(PLATEAU の箱は積まない): 拝殿・本殿・手水舎・鳥居・護国寺・天尊廟
+    clear: [[-6102, 287, 22], [-6106, 322, 5], [-6104, 334, 5], [-6110, 306, 5], [-6080, 305, 12], [-6055, 364, 16], [-6013, 410, 7], [-6038, 429, 6]],
     start: 'honden',
     spots: [
       { id: 'honden', name: '波上宮', x: -6100, z: 295, dist: 70, note: '海に突き出た崖の上の神社。琉球八社のひとつで「なんみんさん」と呼ばれる' },
@@ -85,6 +87,7 @@ export const PLACES = {
     box: [-1880, 1990, -1410, 2280],
     mode: 'green',
     extra: './data/place_shikinaen_x.json',
+    clear: [[-1682, 2100, 22], [-1658, 2149, 6], [-1678, 2124, 12], [-1666, 2112, 10]],   // 御殿・六角堂は作り直す
     start: 'pond',
     spots: [
       { id: 'pond', name: '心字池', x: -1673, z: 2155, dist: 90, note: '「心」の字をかたどった池。石橋と六角堂がうかぶ琉球王家の別邸の庭' },
@@ -96,11 +99,12 @@ export const PLACES = {
     box: [-5720, 520, -5510, 720],
     mode: 'green',
     extra: './data/place_fukushuen_x.json',
+    clear: [[-5634.7, 576, 7], [-5655, 608, 6], [-5635, 599, 10], [-5566, 670, 6], [-5575, 660, 6], [-5593, 673, 10]],   // 門・楼閣・広間・滝の池は作り直す
     start: 'pond',
     spots: [
       { id: 'pond', name: '池と楼閣', x: -5655, z: 595, dist: 60, note: '那覇市と福州市の友好でつくられた中国式の庭園。池のまわりに楼閣が建つ' },
       { id: 'falls', name: '滝の池', x: -5585, z: 656, dist: 50, note: '園の東側の池。岩山から滝が落ちる' },
-      { id: 'gate', name: '入口', x: -5667, z: 545, dist: 50, note: '白い壁と黒い瓦の門から入る' },
+      { id: 'gate', name: '入口', x: -5632, z: 574, dist: 45, note: '白い壁と黒い瓦の門から入る。屋根の端が反りあがっている' },
     ],
   },
   tsuboya: {
@@ -108,6 +112,8 @@ export const PLACES = {
     box: [-4240, 990, -3840, 1300],
     mode: 'city',
     extra: './data/place_tsuboya_x.json',
+    // 店・登り窯・うふシーサーを置く所は、PLATEAU の建物を積まない(中心が半径内)
+    get clear() { return [...tsuboyaSites().map((s) => [s.x, s.z, 6.5]), [-3903, 1192, 12], [-4050, 1172, 10], [-4196, 1115, 5]]; },
     // 壺屋やちむん通り(ひめゆり通り → 壺屋の東)。石畳の坂道に焼き物の店が並ぶ
     line: [[-4180, 1053], [-4140, 1089], [-4131, 1117], [-4119, 1128], [-4062, 1142], [-4006, 1169], [-3986, 1196], [-3957, 1218], [-3909, 1240], [-3876, 1256]],
     strip: 70,
@@ -125,6 +131,8 @@ export const PLACES = {
     box: [-4520, 770, -4250, 1100],
     mode: 'city',
     extra: './data/place_ichiba_x.json',
+    // 新しい市場の建物と、通りの両側の店は作り直す(アーケードごと 1 つの細長い箱になっていた PLATEAU の建物は積まない)
+    clear: [[-4386, 975, 27], [-4404, 841, 2], [-4396, 840, 2], [-4381, 910, 2], [-4370, 904, 2], [-4355, 1006, 2], [-4346, 1010, 2], [-4341, 818, 2], [-4314, 1052, 2], [-4285, 1083, 2]],
     start: 'ichiba',
     spots: [
       { id: 'ichiba', name: '第一牧志公設市場', x: -4381, z: 966, dist: 70, note: '「那覇の台所」。2023年に建て替え。1階で買った魚を2階で料理してもらえる' },
@@ -138,6 +146,8 @@ export const PLACES = {
     box: [-6100, 1950, -5460, 2520],
     mode: 'green',
     extra: './data/place_onoyama_x.json',
+    // 野球場のスタンド・武道館・世持神社は作り直す(PLATEAU の大きな箱は積まない)
+    clear: [[-5922, 2148, 14], [-5986, 2097, 5], [-5855, 2066, 30], [-5787, 2062, 25], [-5760, 2160, 7], [-5646, 2162, 4]],
     start: 'stadium',
     spots: [
       { id: 'stadium', name: 'セルラースタジアム', x: -5906, z: 2202, dist: 140, note: '沖縄セルラースタジアム那覇。プロ野球の試合も開かれる球場' },
