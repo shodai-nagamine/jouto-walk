@@ -59,10 +59,11 @@ for (const zn of kodomo.zones) {
   });
   zbar.append(b);
 }
-// ?zone=hunter&dist=40&yaw=0.8&pitch=0.6 で始めの眺めを変えられる
+// ?zone=hunter&dist=40&yaw=0.8&pitch=0.6 (&x=..&z=.. で中心) で始めの眺めを変えられる
 const Q = new URLSearchParams(location.search);
 goZone(kodomo.zones.find((z) => z.id === (Q.get('zone') ?? 'ryukyu')) ?? kodomo.zones[0]);
-for (const k of ['dist', 'yaw', 'pitch']) if (Q.has(k)) view[k] = +Q.get(k);
+for (const k of ['dist', 'yaw', 'pitch', 'x', 'z']) if (Q.has(k)) view[k] = +Q.get(k);
+if (Q.has('x')) view.y = kodomo.groundAt(view.x, view.z) ?? 0;
 setTimeout(() => { if (Q.has('walk')) setWalking(true); });
 document.getElementById('msg').textContent = '動物をタップすると紹介が出ます';
 

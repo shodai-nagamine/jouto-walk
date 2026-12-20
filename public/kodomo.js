@@ -110,15 +110,18 @@ export function createKodomo(ctx) {
   }
 
   /** ボクセル版: ミュージアムの敷地と前の広場を平らにする(切り土・盛り土) */
-  const museumAt = () => ({ x: ZONES[0].box[0] + 30, z: ZONES[0].box[1] + 30 });
+  // ボクセル版は写真(Mapillary)と OSM で場所を合わせた: 円い建物(way 1341932533)がワンダーミュージアム、
+  // 駐車場の東の三角の建物(way 1341932528)が海族工房(サーモンピンクの 3 階建て)。
+  const MUSEUM_OSM = 1341932533, KAIZOKU_OSM = 1341932528, MUSEUM_R = 14.5;
+  const museumAt = () => (VOX ? { x: 7154.6, z: -11622.6 } : { x: ZONES[0].box[0] + 30, z: ZONES[0].box[1] + 30 });
   function flattenMuseum() {
     const { x: cx, z: cz } = museumAt();
     const y0 = smoothGround(cx, cz);
     for (let iz = 0; iz < T.nz; iz++) for (let ix = 0; ix < T.nx; ix++) {
       const x = T.x0 + ix * T.cell, z = T.z0 + iz * T.cell, d = Math.hypot(x - cx, (z - cz) * (z > cz ? 0.75 : 1));
       const i = iz * T.nx + ix;
-      if (d < 24) T.h[i] = y0;
-      else if (d < 36) T.h[i] = THREE.MathUtils.lerp(y0, T.h[i], (d - 24) / 12);
+      if (d < 21) T.h[i] = y0;
+      else if (d < 31) T.h[i] = THREE.MathUtils.lerp(y0, T.h[i], (d - 21) / 10);
     }
   }
 
@@ -139,7 +142,7 @@ export function createKodomo(ctx) {
       g.closePath(); g.fillStyle = fill; g.fill();
     };
     for (const a of D.areas) {
-      const col = { wood: '#5f8a45', grass: '#9cbf68', parking: '#9a9a96' }[a.kind];
+      const col = { wood: '#5f8a45', grass: '#9cbf68', parking: VOX ? '#7f8083' : '#9a9a96' }[a.kind];
       if (col) poly(a.pts, col);
     }
     // ゾーンの地面(土の放飼場など)
@@ -153,8 +156,8 @@ export function createKodomo(ctx) {
     // ボクセル版: ミュージアムの前の広場(赤茶の舗装と、建物まわりの明るいタイル)
     if (VOX) {
       const { x: cx, z: cz } = museumAt();
-      g.fillStyle = '#8e7064'; g.beginPath(); g.ellipse(X(cx), Z(cz + 4), 23 * S, 27 * S, 0, 0, 7); g.fill();
-      g.fillStyle = '#d6ccbb'; g.beginPath(); g.arc(X(cx), Z(cz), 19.5 * S, 0, 7); g.fill();
+      g.fillStyle = '#8e7064'; g.beginPath(); g.ellipse(X(cx), Z(cz + 3), 20 * S, 23 * S, 0, 0, 7); g.fill();
+      g.fillStyle = '#d6ccbb'; g.beginPath(); g.arc(X(cx), Z(cz), 17 * S, 0, 7); g.fill();
     }
     // 池
     g.fillStyle = '#5b8fa3';
@@ -337,7 +340,7 @@ export function createKodomo(ctx) {
       if (i === 1 || i === 8) for (let j = 0; j < 3; j++) bench.set(i, j, 1, 0x3a3f44);
     }
     const lg = lamp.build(0.03), bg = bench.build(0.08);
-    const spots = [];
+    const spots = [], park = D.areas.find((a) => a.kind === 'parking')?.pts;   // 駐車場の中には置かない
     for (const p of D.paths) {
       if (!['footway', 'pedestrian', 'service'].includes(p.kind)) continue;
       let acc = 6;
@@ -346,7 +349,7 @@ export function createKodomo(ctx) {
         for (; acc < L; acc += 12) {
           const t = acc / L, nxv = -(bz - az) / L, nzv = (bx - ax) / L, side = spots.length % 2 ? 1 : -1;
           const x = ax + (bx - ax) * t + nxv * 2.2 * side, z = az + (bz - az) * t + nzv * 2.2 * side;
-          if (inPoly(zring, x, z)) spots.push([x, z, Math.atan2(nxv * side, nzv * side), spots.length % 3 === 0]);
+          if (inPoly(zring, x, z) && !(park && inPoly(park, x, z))) spots.push([x, z, Math.atan2(nxv * side, nzv * side), spots.length % 3 === 0]);
         }
         acc -= L;
       }
@@ -436,7 +439,11 @@ export function createKodomo(ctx) {
     for (const b of D.buildings) {
       const pts = b.pts;
       const lo = Math.min(...pts.map(([x, z]) => rawGround(x, z)));
-      if (VOX) { voxelBuilding(pts, lo, 6, b); continue; }
+      if (VOX) {
+        if (b.id === MUSEUM_OSM) continue;                          // buildGate で円いミュージアムとして建てる
+        if (b.id === KAIZOKU_OSM) { voxelKaizoku(pts, lo); continue; }
+        voxelBuilding(pts, lo, 6, b); continue;
+      }
       const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
       const geo = new THREE.ExtrudeGeometry(shape, { depth: 6, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2); geo.translate(0, lo, 0);
@@ -512,8 +519,8 @@ export function createKodomo(ctx) {
    * 平屋に見える。1 階はぐるりと深いひさしと細い柱、上は少し引っ込んだ太鼓形の壁と薄い屋根。
    * 中は大きな螺旋階段で斜面の下へ 3 層あるので、下り斜面側には下の階の窓の帯が出る。
    */
-  function voxelMuseum(cx, cz, y0) {
-    const s = 0.25, R = 17, vb = new VoxelBuilder(s, [cx, y0, cz]);
+  function voxelMuseum(cx, cz, y0, R = 17) {
+    const s = 0.25, vb = new VoxelBuilder(s, [cx, y0, cz]);
     const N = Math.ceil((R + 2) / s);
     let lowest = y0;
     for (let a = 0; a < 24; a++) lowest = Math.min(lowest, rawGround(cx + Math.cos(a / 24 * 6.28) * R, cz + Math.sin(a / 24 * 6.28) * R));
@@ -545,7 +552,7 @@ export function createKodomo(ctx) {
       }
       // 薄い屋根(少し張り出す)とパラペット
       if (d < R - 0.2) {
-        vb.set(i, J3, k, C.roof);
+        vb.set(i, J3, k, d > R - 1.6 ? C.roof : (hash3(i, 4, k) < 0.5 ? 0x7d955a : 0x8ba468));   // 屋上は緑化
         if (d > R - 0.7) for (let j = J3 + 1; j < J4; j++) vb.set(i, j, k, C.slab);
       }
       // 1 階の床(中を隠す)
@@ -585,6 +592,244 @@ export function createKodomo(ctx) {
       const t = (a + 0.5) / 20 * Math.PI * 2, r = R - 1.5;
       addSolid(cx + Math.sin(t) * r, cz + Math.cos(t) * r, r * Math.PI * 2 / 20 + 0.3, 0.6, t + Math.PI / 2, y0 + 7.4, 'kodomo');
     }
+  }
+
+  /** 看板の板(canvas の文字) */
+  function textPlane(lines, w, h, fg, bg) {
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = Math.round(512 * h / w);
+    const g = cv.getContext('2d');
+    if (bg) { g.fillStyle = bg; g.fillRect(0, 0, cv.width, cv.height); }
+    g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    lines.forEach(([t, px], i) => { g.font = `bold ${px}px sans-serif`; g.fillText(t, 256, cv.height * (i + 0.5) / lines.length, 480); });
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: !bg }));
+  }
+
+  /**
+   * 海族工房(写真から起こした形)。駐車場の東にあるサーモンピンクの 3 階建てで、横長の窓の帯、
+   * 屋上の手すりとピンクの骨組み、壁の大きな看板。西の角には太い丸柱と弧を描くひさしの玄関がある。
+   */
+  function voxelKaizoku(pts, lo) {
+    const s = 0.5, vb = new VoxelBuilder(s, [0, lo, 0]);
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    const FL = 7, NF = 3, top = FL * NF;   // 1 階 3.5m × 3
+    const C = { wall: 0xecc7ab, band: 0xd99c8c, win: 0x51697a, base: 0xb9a594, roof: 0xc9c1b4, rail: 0xf2eee6 };
+    const edge = (x, z) => [[s, 0], [-s, 0], [0, s], [0, -s]].some(([a, b]) => !inPoly(pts, x + a, z + b));
+    for (let i = Math.floor(Math.min(...xs) / s); i <= Math.ceil(Math.max(...xs) / s); i++) {
+      for (let k = Math.floor(Math.min(...zs) / s); k <= Math.ceil(Math.max(...zs) / s); k++) {
+        const x = (i + 0.5) * s, z = (k + 0.5) * s;
+        if (!inPoly(pts, x, z)) continue;
+        const e = edge(x, z);
+        for (let j = 0; j < top; j++) {
+          if (!e && j < top - 1) continue;                 // 中は詰めない(見えない)
+          const f = j % FL;
+          let c = j < 2 ? C.base : C.wall;
+          if (j >= 2 && f >= 3 && f <= 4 && ((i + k) % 5 + 5) % 5 > 1) c = C.win;   // 窓の帯(柱で区切る)
+          if (f === 6) c = C.band;                          // 階の境の帯
+          vb.set(i, j, k, c);
+        }
+        vb.set(i, top - 1, k, e ? C.band : C.roof);
+        if (e) vb.set(i, top, k, C.rail), vb.set(i, top + 1, k, C.rail);   // 屋上の手すり
+      }
+    }
+    // 屋上のピンクの骨組み(北の角)と塔屋
+    const [nx, nz] = pts[0];
+    const ci = Math.round((nx - 3) / s), ck = Math.round((nz - 5) / s);
+    for (let j = top; j < top + 10; j++) for (const [a, b] of [[0, 0], [8, 0], [0, 8], [8, 8]]) vb.set(ci + a, j, ck + b, C.band);
+    for (let a = 0; a <= 8; a++) for (const b of [0, 8]) { vb.set(ci + a, top + 9, ck + b, C.band); vb.set(ci + b, top + 9, ck + a, C.band); }
+    const cx = xs.reduce((a, b) => a + b) / xs.length, cz = zs.reduce((a, b) => a + b) / zs.length;
+    for (let i = -4; i < 4; i++) for (let k = -3; k < 3; k++) for (let j = top; j < top + 5; j++) vb.set(Math.round(cx / s) + i, j, Math.round(cz / s) + k, C.wall);
+    // 西の角の玄関: 太い丸柱と、弧を描く 2 段のひさし
+    const [wx, wz] = pts[1];
+    const ox = wx - 3.2, oz = wz + 0.6;
+    for (let i = -10; i <= 10; i++) for (let k = -10; k <= 10; k++) {
+      const x = ox + i * s, z = oz + k * s, d = Math.hypot(i, k) * s;
+      if (d < 0.8) for (let j = 0; j < FL * 2 - 1; j++) vb.set(Math.round(x / s), j, Math.round(z / s), 0xe7a89b);
+      if (d < 4.6 && (x - ox) * 0.7 + (z - oz) * -0.2 < 1.5) {
+        vb.set(Math.round(x / s), FL, Math.round(z / s), 0xf1ece2);
+        if (d < 3.4) vb.set(Math.round(x / s), FL * 2 - 1, Math.round(z / s), 0xf1ece2);
+      }
+    }
+    const m = new THREE.Mesh(vb.build(0.04), voxelMat);
+    m.castShadow = m.receiveShadow = true; group.add(m);
+    // 看板: 駐車場(西)にいちばん向いた長い面
+    let ax, az, bx, bz, nxv, nzv, bestDot = -Infinity;
+    for (let n = 0; n < pts.length - 1; n++) {
+      const [px, pz] = pts[n], [qx, qz] = pts[n + 1], L = Math.hypot(qx - px, qz - pz);
+      if (L < 15) continue;
+      const fl = ((qz - pz) * ((px + qx) / 2 - cx) - (qx - px) * ((pz + qz) / 2 - cz)) < 0 ? -1 : 1;
+      const ux = fl * (qz - pz) / L, uz = -fl * (qx - px) / L;      // 外向きの法線
+      if (-ux > bestDot) { bestDot = -ux; [ax, az, bx, bz, nxv, nzv] = [px, pz, qx, qz, ux, uz]; }
+    }
+    const sign = textPlane([['海族工房', 120]], 11, 2.6, '#c2356b', '#fbeef2');
+    sign.position.set((ax + bx) / 2 + nxv * 0.3, lo + FL * s * 2 + 1.6, (az + bz) / 2 + nzv * 0.3);
+    sign.rotation.y = Math.atan2(nxv, nzv);
+    group.add(sign);
+    for (let i = 0; i < pts.length; i++) {
+      const [px, pz] = pts[i], [qx, qz] = pts[(i + 1) % pts.length];
+      addSolid((px + qx) / 2, (pz + qz) / 2, 0.3, Math.hypot(qx - px, qz - pz), Math.atan2(qx - px, qz - pz), lo + top * s, 'kodomo');
+    }
+    addSolid(ox, oz, 1.6, 1.6, 0, lo + 7, 'kodomo');
+  }
+
+  /** 駐車場: 白線・止まっている車・太陽光パネルの白い屋根・青いコーン(写真に合わせて) */
+  function voxelParking() {
+    const P = D.areas.find((a) => a.kind === 'parking')?.pts;
+    if (!P) return;
+    const xs = P.map((p) => p[0]), zs = P.map((p) => p[1]);
+    const SW = 2.5, SD = 5, AISLE = 6.5;
+    const stalls = [];      // [x, z, row, col]
+    let row = 0;
+    for (let z = Math.min(...zs) + 3; z < Math.max(...zs) - 3; z += SD + (row % 2 ? AISLE : 0), row++) {
+      let col = 0;
+      for (let x = Math.min(...xs) + 3; x < Math.max(...xs) - 3; x += SW, col++) {
+        const ok = [[0, 0], [SW, 0], [0, SD], [SW, SD]].every(([a, b]) => inPoly(P, x + a, z + b));
+        const cxs = x + SW / 2, czs = z + SD / 2;
+        if (!ok || nearPath(cxs, czs, 3.6)) continue;
+        if (Math.hypot(cxs - museumAt().x, czs - museumAt().z) < MUSEUM_R + 6) continue;
+        stalls.push([cxs, czs, row, col]);
+      }
+    }
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    // 白線(0.15m 角の箱を 32 個並べた細い線を、地面に少し沈めて置く)
+    const lb = new VoxelBuilder(0.15, [-0.075, -0.12, -2.4]);
+    for (let k = 0; k < 32; k++) lb.set(0, 0, k, 0xf2f2ee);
+    const lines = new THREE.InstancedMesh(lb.build(0.02), voxelMat, stalls.length);
+    stalls.forEach(([x, z], n) => { m4.compose(new THREE.Vector3(x - SW / 2, rawGround(x, z), z), q.identity(), one); lines.setMatrixAt(n, m4); });
+    lines.receiveShadow = true; group.add(lines);
+    // 車: 色違い 5 種を作って、6 割の区画に止める(前後の向きは区画の列で変える)
+    const car = (body) => {
+      const b = new VoxelBuilder(0.25, [-0.875, 0, -2.125]);
+      for (let i = 0; i < 7; i++) for (let k = 0; k < 17; k++) {
+        for (let j = 1; j < 4; j++) b.set(i, j, k, body);
+        const cab = k > 3 && k < 13 && i > 0 && i < 6;
+        if (cab) for (let j = 4; j < 6; j++) b.set(i, j, k, (k === 4 || k === 12 || i === 1 || i === 5) && j === 4 ? 0x2b3a46 : (j === 5 ? body : 0x2b3a46));
+      }
+      for (const [i, k] of [[0, 3], [6, 3], [0, 13], [6, 13]]) b.set(i, 0, k, 0x1d1d1f);
+      b.set(1, 2, -1, 0xf4f0d8); b.set(5, 2, -1, 0xf4f0d8); b.set(1, 2, 17, 0xc8382f); b.set(5, 2, 17, 0xc8382f);
+      return b.build(0.05);
+    };
+    const bodies = [0xf4f4f2, 0x26272b, 0xb92f34, 0xb9bcc0, 0x3a5d8c];
+    const parked = stalls.filter((_, n) => hash3(n, 3, 7) < 0.6);
+    bodies.forEach((c, t) => {
+      const mine = parked.filter((_, n) => n % bodies.length === t);
+      const im = new THREE.InstancedMesh(car(c), voxelMat, mine.length);
+      mine.forEach(([x, z, r], n) => {
+        q.setFromAxisAngle(Y, r % 2 ? 0 : Math.PI);
+        m4.compose(new THREE.Vector3(x, rawGround(x, z), z), q, one); im.setMatrixAt(n, m4);
+      });
+      im.castShadow = true; group.add(im);
+    });
+    for (const [x, z] of parked) addSolid(x, z, 1.8, 4.3, 0, rawGround(x, z) + 1.5, 'kodomo');
+    // 太陽光パネルの屋根: 長く続く区画の列 2 本の上に
+    const runs = new Map();
+    for (const st of stalls) { const k = st[2]; if (!runs.has(k)) runs.set(k, []); runs.get(k).push(st); }
+    const best = [...runs.values()].sort((a, b) => b.length - a.length).slice(0, 2);
+    for (const r of best) {
+      const x0 = Math.min(...r.map((p) => p[0])) - SW / 2, x1 = Math.max(...r.map((p) => p[0])) + SW / 2, z = r[0][1];
+      const y = Math.min(...r.map((p) => rawGround(p[0], p[1])));
+      const s = 0.25, cb = new VoxelBuilder(s, [x0, y, z]);
+      const ni = Math.round((x1 - x0) / s);
+      for (let i = 0; i < ni; i++) {
+        for (let k = -11; k <= 11; k++) {
+          const j = 10 + Math.round(-k * 0.12);           // 少し傾いた屋根
+          cb.set(i, j, k, k === -11 || k === 11 || i % 13 === 0 ? 0xeeeeea : 0x2c3e5a);
+        }
+        if (i % 20 === 2) for (let j = 0; j < 10; j++) { cb.set(i, j, 0, 0xeeeeea); cb.set(i + 1, j, 0, 0xeeeeea); }
+      }
+      const cm = new THREE.Mesh(cb.build(0.03), voxelMat); cm.castShadow = true; group.add(cm);
+    }
+    // 青いコーン
+    const cone = new VoxelBuilder(0.1, [-0.15, 0, -0.15]);
+    for (let j = 0; j < 7; j++) { const r = j < 1 ? 2 : j < 4 ? 1 : 0; for (let i = 1 - r; i <= 1 + r; i++) for (let k = 1 - r; k <= 1 + r; k++) cone.set(i, j, k, j === 4 ? 0xf2f2ee : 0x1f4fb8); }
+    const spots = stalls.filter((_, n) => hash3(n, 9, 2) < 0.12);
+    const ci = new THREE.InstancedMesh(cone.build(0.05), voxelMat, spots.length);
+    spots.forEach(([x, z], n) => { m4.compose(new THREE.Vector3(x - SW / 2, rawGround(x, z), z + SD / 2 + 0.6), q.identity(), one); ci.setMatrixAt(n, m4); });
+    group.add(ci);
+  }
+
+  /**
+   * 入口のアーチ「沖縄こどもの国」(Mapillary と Wikimedia Commons の写真から)。
+   * 両側とも根元の広がった彫刻の幹の柱(朱がかった茶色)で、赤茶の梁の上に動物の像がずらりと並ぶ。
+   */
+  function voxelArch() {
+    const ax = 7030.5, az = -11642.2, bx = 7044.0, bz = -11632.6;     // 車の入口の道(OSM)
+    const L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L;
+    const cx = ax + dx * 5, cz = az + dz * 5, y0 = rawGround(cx, cz);
+    const s = 0.2, vb = new VoxelBuilder(s, [-7, 0, -0.6]);
+    const W = Math.round(14 / s), H = Math.round(5.6 / s);
+    for (let i = 0; i < W; i++) for (let j = H - 6; j < H; j++) for (let k = 0; k < 6; k++)
+      vb.set(i, j, k, j === H - 1 || j === H - 6 ? 0x8e3f22 : (hash3(i, j, k) < 0.5 ? 0xb5532c : 0xa94a26));   // 梁
+    // 両側: 彫った幹の柱(根元が根のように広がり、上は梁を抱える)
+    for (const ci of [7, W - 8]) {
+      for (let j = 0; j < H + 3; j++) {
+        const r = 4.5 + Math.max(0, 7 - j) * 0.9 + Math.sin(j * 0.7 + ci) * 0.9 + (j > H - 8 ? (j - H + 8) * 0.5 : 0);
+        for (let i = -11; i <= 11; i++) for (let k = -11; k <= 11; k++) {
+          if (Math.hypot(i, k) > r - hash3(i + ci, j, k) * 1.4) continue;
+          vb.set(ci + i, j, 3 + k, hash3(i + 3, j, k + ci) < 0.3 ? 0x9a4a24 : (hash3(i, j + 7, k) < 0.5 ? 0xc8693a : 0xbb5e31));
+        }
+      }
+    }
+    const m = new THREE.Mesh(vb.build(0.06), voxelMat);
+    m.castShadow = true;
+    const g = new THREE.Group(); g.add(m);
+    // 看板の文字(両面)
+    for (const side of [1, -1]) {
+      const t = textPlane([['沖縄こどもの国', 40], ['Okinawa Zoo & Museum', 28]], 8, 1.0, '#fff1d6');
+      t.position.set(0, H * s - 0.6, side * 0.62); t.rotation.y = side > 0 ? 0 : Math.PI; g.add(t);
+    }
+    // 梁の上の動物の像(ゾウ・キリン・ライオン・ウサギ・ワシ。実物より小さく)
+    const figs = [['elephant', -4.6, 0.42], ['giraffe', -1.9, 0.42], ['whitelion', 0.6, 0.6], ['rabbit', 2.4, 1.6], ['eagle', 4.4, 1.3]];
+    for (const [k, x, sc] of figs) {
+      const a = voxelAnimal(k); a.scale.setScalar(sc); a.position.set(x, H * s, 0.1); a.rotation.y = hash3(x * 10 | 0, 1, 1) < 0.5 ? 0.4 : -0.4; g.add(a);
+    }
+    g.position.set(cx, y0, cz);
+    g.rotation.y = Math.atan2(dx, dz);      // 梁(local x)が道を横切る向き
+    group.add(g);
+    for (const off of [-5.6, 5.6]) addSolid(cx + dz * off, cz - dx * off, 2, 2, 0, y0 + 6.2, 'kodomo');
+  }
+
+  /**
+   * 入園ゲートの建物(写真から)。白い壁の上が大きな弧になった正面に「沖縄こどもの国」のロゴ、
+   * 下にアーチ形の入口が 3 つ。駐車場からの歩道が階段を上った先(OSM の steps の東)に置く。
+   */
+  function voxelGateHouse() {
+    const gx = 7108, gz = -11610, y0 = rawGround(gx, gz);
+    const s = 0.25, vb = new VoxelBuilder(s, [gx, y0, gz]);
+    const HW = Math.round(10 / s), D = Math.round(6 / s), HT = Math.round(8 / s);
+    for (let k = -HW; k <= HW; k++) {
+      const t = k / HW, top = Math.round(HT * (0.55 + 0.45 * Math.sqrt(Math.max(0, 1 - t * t))));   // 弧の屋根
+      for (let i = 0; i < D; i++) for (let j = 0; j < top; j++) {
+        const face = i === 0;
+        // 正面(西)のアーチ 3 つ(通り抜けられる)
+        const ak = [-HW * 0.5, 0, HW * 0.5].find((c) => Math.abs(k - c) < HW * 0.16);
+        if (ak !== undefined) {
+          const w = HW * 0.16, r = Math.hypot((k - ak) / w, Math.max(0, j - 9) / 6);
+          if (j < 9 || r < 1) { if (face && r > 0.86) vb.set(i, j, k, 0x8c8a84); continue; }
+        }
+        const edge = face || i === D - 1 || j === top - 1 || Math.abs(k) === HW;
+        if (!edge) continue;
+        vb.set(i, j, k, j === top - 1 ? 0xd9dcdf : (j < 2 ? 0xb9b6ae : 0xeef0f1));
+      }
+    }
+    const m = new THREE.Mesh(vb.build(0.03), voxelMat);
+    m.castShadow = m.receiveShadow = true; group.add(m);
+    const logo = textPlane([['OKINAWA ZOO & MUSEUM', 30], ['沖縄こどもの国', 64]], 9, 2.4, '#55606a');
+    logo.position.set(gx - 0.05, y0 + 4.6, gz); logo.rotation.y = -Math.PI / 2; group.add(logo);
+    // 壁(アーチの間の柱)だけ当たり判定
+    for (const k of [-0.75, -0.25, 0.25, 0.75].map((f) => f * 10)) addSolid(gx + 3, gz + k, 6, 2.2, 0, y0 + 8, 'kodomo');
+  }
+
+  /** ハンターの潜む秘境の放飼場: 写真のような彫刻の擬岩の壁(見学側は低い石垣) */
+  function rockWall(vb, ax, az, bx, bz, h) {
+    const s = 0.5, L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / (s * 0.7));
+    for (let t = 0; t <= n; t++) {
+      const x = ax + (bx - ax) * t / n, z = az + (bz - az) * t / n;
+      const i = Math.round(x / s), k = Math.round(z / s), g = Math.floor(rawGround(x, z) / s) - 1;
+      const top = g + Math.round(h / s) + (hash3(i, 2, k) < 0.3 ? 1 : 0);
+      for (let j = g; j < top; j++) vb.set(i, j, k, hash3(i, j, k) < 0.25 ? 0x8a7862 : (j % 3 === 0 ? 0xa18e74 : 0xb4a286));
+    }
+    addSolid((ax + bx) / 2, (az + bz) / 2, 0.6, L, Math.atan2(bx - ax, bz - az), Math.max(rawGround(ax, az), rawGround(bx, bz)) + h, 'kodomo');
   }
 
   /** 岩(箱の塊) */
@@ -642,7 +887,12 @@ export function createKodomo(ctx) {
         const cxp = (px0 + px1) / 2, half = Math.min(pw / 2, 16), d = Math.min(pz1 - pz0, 26);
         px0 = cxp - half; px1 = cxp + half; pz0 = pz1 - d;
       }
-      fence(px0, pz0, px1, pz0); fence(px1, pz0, px1, pz1); fence(px1, pz1, px0, pz1); fence(px0, pz1, px0, pz0);
+      if (VOX && zn.id === 'hunter') {
+        const rv = new VoxelBuilder(0.5);
+        rockWall(rv, px0, pz0, px1, pz0, 3.5); rockWall(rv, px1, pz0, px1, pz1, 3.0);
+        rockWall(rv, px0, pz1, px0, pz0, 3.0); rockWall(rv, px1, pz1, px0, pz1, 1.0);
+        const rm = new THREE.Mesh(rv.build(0.08), voxelMat); rm.castShadow = rm.receiveShadow = true; group.add(rm);
+      } else { fence(px0, pz0, px1, pz0); fence(px1, pz0, px1, pz1); fence(px1, pz1, px0, pz1); fence(px0, pz1, px0, pz0); }
       // 岩と、水場(カバ・ワニ・カワウソ)
       const rx = px0 + pw * 0.75, rz = pz0 + 3;
       if (VOX) voxelRock(rx, rz, 1.8);
@@ -705,13 +955,14 @@ export function createKodomo(ctx) {
     const [x0, z0, x1, z1] = zn.box;
     // ワンダーミュージアム(OSM に無いので箱で)
     const mx = x0 + 30, mz = z0 + 30, my = rawGround(mx, mz);
-    if (VOX) voxelMuseum(mx, mz, my);
+    if (VOX) { const m = museumAt(); voxelMuseum(m.x, m.z, rawGround(m.x, m.z), MUSEUM_R); voxelParking(); voxelArch(); voxelGateHouse(); }
     else {
       const mus = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 22), new THREE.MeshLambertMaterial({ color: 0xf1ece0 }));
       mus.position.set(mx, my + 4.5, mz); mus.castShadow = true; group.add(mus);
       addSolid(mx, mz, 34, 22, 0, my + 10, 'kodomo');
     }
     if (!VOX) { const ms = signLabel('ワンダーミュージアム', 9, 1.3); ms.position.set(mx, my + 11.5, mz + 11.5); group.add(ms); }
+    if (VOX) { const m = museumAt(); zn.gate = { x: m.x - 6, z: m.z + MUSEUM_R + 9 }; return; }
     // 入口のアーチ
     const gx = (x0 + x1) / 2 + 20, gz = z1 - 6, gy = rawGround(gx, gz);
     for (const sx of [-3.5, 3.5]) {
