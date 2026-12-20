@@ -30,6 +30,22 @@ export const PLACES = {
       { id: 'kinjo', name: '金城町', x: -1560, z: 790, dist: 100, note: '真珠道(まだまみち)の石畳が残る坂の町' },
     ],
   },
+  churaumi: {
+    title: 'ボクセル美ら海',
+    box: [14150, -53200, 15000, -51480],
+    mode: 'green',
+    data: './data/place_churaumi.json',    // tools/fetch_place_osm.py(OSM + 国土地理院)
+    sea: true,
+    start: 'aquarium',
+    spots: [
+      { id: 'aquarium', name: '美ら海水族館', x: 14553, z: -52437, dist: 130, note: 'ジンベエザメの泳ぐ大水槽「黒潮の海」がある水族館' },
+      { id: 'kame', name: 'ウミガメ館', x: 14440, z: -52480, dist: 60, note: 'ウミガメ館とマナティー館。水族館の海側にある' },
+      { id: 'emerald', name: 'エメラルドビーチ', x: 14545, z: -52950, dist: 140, note: '公園の北の砂浜。遠浅で水がエメラルド色' },
+      { id: 'gate', name: '中央ゲート', x: 14671, z: -52059, dist: 90, note: '公園のまん中の入口。ここから海へ下っていく' },
+      { id: 'promenade', name: '海岸遊歩道', x: 14250, z: -52200, dist: 110, note: '海ぞいの遊歩道。夕日がきれい' },
+      { id: 'dream', name: '熱帯ドリームセンター', x: 14370, z: -51560, dist: 120, note: '洋ランや熱帯の植物の温室' },
+    ],
+  },
   kokusai: {
     title: 'ボクセル国際通り',
     box: [-5370, 520, -3830, 1230],
@@ -62,6 +78,7 @@ function polyArea(pts) {
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
   return Math.abs(a) / 2;
 }
+const segDistX = (...a) => segDist(...a);
 function segDist(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1;
   const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / L));
@@ -141,6 +158,12 @@ export function createPlace(ctx) {
 
   // ------------------------------------------------ タイル
   async function loadTiles() {
+    if (P.data) {   // 那覇タイルの外: 1 枚の大きなタイルとして読む
+      const d = await (await fetch(P.data)).json();
+      const [offX, offZ] = d.meta.offset;
+      tiles.set('data', { d, offX, offZ, n: d.meta.n, cell: d.meta.cell, terrain: d.terrain });
+      return;
+    }
     const jobs = [];
     for (let tx = Math.round(bx0 / TILE); tx <= Math.round(bx1 / TILE); tx++) {
       for (let tz = Math.round(bz0 / TILE); tz <= Math.round(bz1 / TILE); tz++) {
@@ -182,9 +205,9 @@ export function createPlace(ctx) {
   }
 
   // ------------------------------------------------ 地形
-  // cls: 0=地面 1=道路 2=歩道・石畳 3=緑地 4=水 5=御庭 6=国際通りの歩道
+  // cls: 0=地面 1=道路 2=歩道・石畳 3=緑地 4=水 5=御庭 6=国際通りの歩道 7=砂浜
   const GROUND = CITY ? 0xcbc4b4 : 0x6f9c49;
-  const CLS_RGB = [GROUND, 0x5b5e63, CITY ? 0xb9ae9a : 0xd9ccaa, 0x6f9c49, 0x4e8aa0, 0, 0xc07a5a];
+  const CLS_RGB = [GROUND, 0x5b5e63, CITY ? 0xb9ae9a : 0xd9ccaa, 0x6f9c49, P.sea ? 0x35a6b5 : 0x4e8aa0, 0, 0xb0ada3, 0xefe4c6];
   function buildGround() {
     const x0 = bx0, z0 = bz0, nx = Math.ceil((bx1 - bx0) / VC), nz = Math.ceil((bz1 - bz0) / VC);
     const top = new Float32Array(nx * nz), cls = new Uint8Array(nx * nz), mask = new Uint8Array(nx * nz);
@@ -205,6 +228,7 @@ export function createPlace(ctx) {
       }
     };
     for (const p of gather('parks')) { paint(p.pts, 3); if (p.name) parkRings.push(p.pts); }
+    for (const r of gather('sand')) paint(r.pts, 7);
     for (const r of gather('roads')) paint(r.pts, 1);
     // 歩道・園路(線)は幅 2m で塗る
     for (const w of gather('footways')) {
@@ -230,6 +254,11 @@ export function createPlace(ctx) {
       if (cls[c] === 1 || cls[c] === 4) continue;
       const d = lineDist(P.line, x0 + (i + 0.5) * VC, z0 + (k + 0.5) * VC);
       if (d >= 5 && d <= 12) cls[c] = 6;
+    }
+    // 海: 標高が 0.3m 未満の所(国土地理院のタイルが無い海は -2m になっている)
+    if (P.sea) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      const c = k * nx + i;
+      if (demAt(x0 + (i + 0.5) * VC, z0 + (k + 0.5) * VC) < 0.3) { cls[c] = 4; waterY[c] = 0.4; }
     }
     for (let c = 0; c < nx * nz; c++) if (cls[c] === 4) top[c] = Math.floor(waterY[c] / VH) * VH - VH;
     vg = { x0, z0, nx, nz, top, cls, mask };
@@ -267,7 +296,7 @@ export function createPlace(ctx) {
           const v = -(xa + 1 - plaza.cx) * plaza.uz + (za + 1 - plaza.cz) * plaza.ux;
           tc.setHex(Math.abs(v) < 2.5 ? 0xe9e1d0 : (Math.floor((v + 100) / 2) % 2 ? 0xb4523c : 0xe4d9c6));
           void u;
-        } else if (cls[c] === 6) tc.setHex((i + k) % 2 ? 0xc07a5a : 0xd8b48a);   // 歩道のタイル
+        } else if (cls[c] === 6) tc.setHex((i + k) % 2 ? 0xb9b5ab : 0xa7a399);   // 歩道(写真では灰色の舗装)
         else tc.setHex(CLS_RGB[cls[c]]);
         M.quad([xa, h, zb], [xb, h, zb], [xb, h, za], [xa, h, za], [0, 1, 0], tc.r * j, tc.g * j, tc.b * j);
         for (const [dx, dz, n, f] of SIDES) {
@@ -318,18 +347,30 @@ export function createPlace(ctx) {
         roofc: ROOFS_CITY[Math.floor(hash3(bi, 9, 2) * ROOFS_CITY.length)],
         street: !!P.line && lineDist(P.line, f.cx, f.cz) < f.w / 2 + 14,
         sign2: SIGNS[Math.floor(hash3(bi, 4, 4) * SIGNS.length)],
+        po: Math.floor(hash3(bi, 6, 1) * 14), ph: 3 + Math.floor(hash3(bi, 6, 2) * 5),
         tile: !CITY && (inCastle || (roof - lo <= 7 && hash3(bi, 5, 5) < 0.4)) });
       if (inCastle) blds[bi].wall = PLASTER;
       let a = Infinity, bb = -Infinity, e = Infinity, g = -Infinity;
       for (const [x, z] of b.pts) { a = Math.min(a, x); bb = Math.max(bb, x); e = Math.min(e, z); g = Math.max(g, z); }
       const i0 = Math.max(0, Math.floor(a - x0)), i1 = Math.min(nx - 1, Math.floor(bb - x0));
       const k0 = Math.max(0, Math.floor(e - z0)), k1 = Math.min(nz - 1, Math.floor(g - z0));
+      // 美ら海水族館: 写真(Mapillary)では斜面に沿って段々に下り、灰色の緩い切妻屋根が並ぶ
+      const aq = (b.name ?? '').includes('水族館');
+      if (aq) Object.assign(blds[bi], { wall: 0xd9d3c5, roofTop: 0x9ea4a8 });
+      const ca = Math.cos(f.a), sa = Math.sin(f.a);
       for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
         const x = x0 + i + 0.5, z = z0 + k + 0.5;
         if (!inPoly(b.pts, x, z) || !masked(x, z)) continue;
         const c = k * nx + i;
-        if (roof > top[c]) { top[c] = roof; id[c] = bi; }
+        let r = roof;
+        if (aq) {
+          const v = -(x - f.cx) * sa + (z - f.cz) * ca;
+          r = Math.floor(demAt(x, z) / 3) * 3 + 11 + Math.round(3 * (1 - Math.abs(((v + 1000) % 22) - 11) / 11));
+          r = Math.max(r, lo + 4);
+        }
+        if (r > top[c]) { top[c] = r; id[c] = bi; }
       }
+      if (aq) blds[bi].h = 99;   // 高さはセルごとに違うので、壁の模様は窓の段だけにする
     }
     bgrid = { x0, z0, nx, nz, top, id };
   }
@@ -340,7 +381,12 @@ export function createPlace(ctx) {
     if (CITY && H >= 6) {
       if (j <= 1) return along % 5 === 0 ? shade(B.wall, 0.85) : (j === 0 ? 0x3a4248 : 0x55636b);   // 店先のガラス
       if (j === 2 || j === 3) return B.sign;                         // 看板・ひさし
-      if (B.street && along % 9 === 4 && j < Math.min(H - 2, 14)) return B.sign2;   // 通りに面した縦の看板
+      if (B.street) {
+        // 写真(Mapillary, むつみ橋)では上の階の壁が大きな看板でおおわれている
+        const a = (along + B.po) % 14;
+        if (j >= 4 && j < Math.min(H - 1, 4 + B.ph) && a < 9) return j === 5 + (B.ph >> 1) && a > 1 && a < 8 ? 0xf6f3ea : B.sign2;
+        if (along % 11 === 4 && j < Math.min(H - 2, 14)) return B.sign;   // 縦の袖看板
+      }
       const fl = (j - 4) % 3;
       return fl === 1 && along % 3 !== 0 ? 0x7d9bb0 : B.wall;
     }
@@ -360,7 +406,7 @@ export function createPlace(ctx) {
         const B = blds[id[c]], h = top[c], xa = x0 + i, xb = xa + 1, za = z0 + k, zb = za + 1;
         const j0 = 1 + (hash3(i, k, 11) - 0.5) * 0.08;
         // 屋上: 平らなコンクリ、首里の低い家は赤瓦
-        tc.setHex(B.tile ? ((i + k) % 2 ? 0xb6533a : 0xa8482f) : (CITY ? B.roofc : 0xc4beb2));
+        tc.setHex(B.roofTop ?? (B.tile ? ((i + k) % 2 ? 0xb6533a : 0xa8482f) : (CITY ? B.roofc : 0xc4beb2)));
         M.quad([xa, h, zb], [xb, h, zb], [xb, h, za], [xa, h, za], [0, 1, 0], tc.r * j0, tc.g * j0, tc.b * j0);
         for (const [dx, dz, n, f] of SIDES) {
           const ii = i + dx, kk = k + dz;
@@ -434,7 +480,9 @@ export function createPlace(ctx) {
         // 次の段との間にすき間ができないよう、step 分の帯を敷く(上から見て穴が無いように)
         const e = Math.min(i - i0, i1 - i, k - k0, k1 - k);
         if (e >= band && !ridge) continue;
-        vb.set(i, y, k, ridge ? PLASTER : ((i + y) % 2 ? TILE_A : TILE_B));
+        // 赤瓦: 瓦の列ごとに白い漆喰の線が入る(縦の筋)
+        const ln = Math.min(i - i0, i1 - i) < Math.min(k - k0, k1 - k) ? k : i;
+        vb.set(i, y, k, ridge ? PLASTER : (ln % 4 === 0 ? 0xd49d88 : ((i + y) % 2 ? TILE_A : TILE_B)));
       }
       if (ridge || last) return y;
     }
@@ -482,19 +530,23 @@ export function createPlace(ctx) {
     hipRoof(vb, W, D, 2 + bodyH, -1, Math.max(1.4, (D / 2 + 1) / 8));
     return vb.build(0.05);
   }
-  /** 守礼門: 朱塗りの柱 4 本と二重の屋根(幅 8m・奥行き 4.5m) */
+  /** 守礼門: 写真(Commons)に合わせ、朱の柱 4 本を 1 列に並べ、根元を石の控え柱で前後から支える。
+   *  屋根は二重で、下の屋根が大きく張り出し、上の屋根の中央に「守禮之邦」の扁額。 */
   function makeShureimon() {
-    const W = 18, D = 9, vb = new VoxelBuilder(0.5, [-W / 4, 0, -D / 4]);
-    for (const i of [1, 6, 11, 16]) for (const k of [1, 7]) {
-      for (let y = 0; y < 2; y++) vb.set(i, y, k, STONE);
-      for (let y = 2; y < 11; y++) vb.set(i, y, k, RED);
+    const W = 20, D = 10, vb = new VoxelBuilder(0.5, [-W / 4, 0, -D / 4]);
+    const kc = 5;                                                        // 柱の列(奥行きの中央)
+    for (const i of [2, 7, 12, 17]) {
+      for (let y = 0; y < 11; y++) vb.set(i, y, kc, RED);
+      // 石の控え柱(前後に斜めに寄せた白い石)
+      for (let y = 0; y < 4; y++) { vb.set(i, y, kc - 2 + (y > 2 ? 1 : 0), 0xd9d4c6); vb.set(i, y, kc + 2 - (y > 2 ? 1 : 0), 0xd9d4c6); }
+      vb.set(i, 0, kc - 3, 0xd9d4c6); vb.set(i, 0, kc + 3, 0xd9d4c6);
     }
-    for (const i of [1, 6, 11, 16]) for (let k = 2; k < 7; k++) vb.set(i, 0, k, STONE);
-    box(vb, 1, 16, 1, 7, 11, 11, RED);
-    hipRoof(vb, W, D, 12, -2, 1, 1);
-    box(vb, 4, 13, 3, 5, 14, 15, RED);
-    for (let i = 7; i <= 10; i++) vb.set(i, 15, 2, GOLD);                // 扁額「守禮之邦」
-    hipRoof(vb, W, D, 16, 0, 1);
+    box(vb, 2, 17, kc - 1, kc + 1, 11, 11, RED);                        // 貫
+    for (let i = 2; i <= 17; i++) vb.set(i, 12, kc, 0xe8e0d0);           // 白い組物の帯
+    hipRoof(vb, W, D, 13, -3, 1, 1);                                     // 下の屋根(大きく張り出す)
+    box(vb, 5, 14, kc - 1, kc + 1, 16, 18, RED);                        // 上の段
+    for (let i = 7; i <= 12; i++) for (const y of [16, 17]) vb.set(i, y, kc - 2, y === 17 && i % 2 ? GOLD : 0x2c2a28);   // 扁額
+    hipRoof(vb, W, D, 19, 1, 1);                                         // 上の屋根
     return vb.build(0.06);
   }
   /** 歓会門: 石のアーチと櫓 */
@@ -505,10 +557,11 @@ export function createPlace(ctx) {
       if (arch) continue;
       const inner = i > 0 && i < W - 1 && k > 0 && k < D - 1 && y > 0 && y < 12;
       if (inner) continue;
-      vb.set(i, y, k, hash3(i, y, k) < 0.5 ? STONE : 0xbcb194);
+      vb.set(i, y, k, hash3(i, y, k) < 0.5 ? 0x8e8a80 : (hash3(i, k, y) < 0.5 ? 0x9e998d : 0x7d796f));
     }
-    box(vb, 5, W - 6, 3, D - 4, 13, 18, pillarWall(5, 3, RED));
-    hipRoof(vb, W, D, 19, 2, 1.3);
+    // 櫓は写真では灰色がかった板壁に、黒っぽい格子窓
+    box(vb, 7, W - 8, 4, D - 5, 13, 17, (i, y, k) => ((i - 7) % 3 === 0 ? 0x5e5448 : (y === 15 && (i - 7) % 3 === 1 ? 0x3a342e : 0x8f8576)));
+    hipRoof(vb, W, D, 18, 4, 1.2);
     return vb.build(0.08);
   }
   function placeModel(geo, x, z, yaw, y = demAt(x, z)) {
@@ -535,7 +588,7 @@ export function createPlace(ctx) {
       plaza.y = Math.round(demAt(plaza.cx, plaza.cz) / VH) * VH;
       castleCenter = fs;
     }
-    skipNear.push([-1529, 574, 9], [-1453, 598, 10]);
+    if (P === PLACES.shuri) skipNear.push([-1529, 574, 9], [-1453, 598, 10]);
   }
   function buildCastle() {
     if (CITY) return;
@@ -559,6 +612,7 @@ export function createPlace(ctx) {
       const y = Math.round(demAt(f.cx, f.cz) / VH) * VH;
       placeModel(makeHall(f.w, f.d, hash3(Math.round(f.cx), Math.round(f.cz), 1) < 0.5 ? PLASTER : RED, 6), f.cx, f.cz, -f.a, y);
     }
+    if (P !== PLACES.shuri) return;
     // 守礼門・歓会門(綾門大道は東西なので、通り抜ける向きを東西に)
     placeModel(makeShureimon(), -1529, 574, Math.PI / 2 + 0.12);
     placeModel(makeKankaimon(), -1453, 598, Math.PI / 2 + 0.35);
@@ -610,7 +664,7 @@ export function createPlace(ctx) {
     const get = (i, k) => cells.get(i * 100003 + k);
     for (const [i, k, bot, t] of cells.values()) {
       const tp = Math.round(t / S) * S, xa = i * S, xb = xa + S, za = k * S, zb = za + S;
-      tc.setHex(0xa59a80).multiplyScalar(0.92 + hash3(i, k, 1) * 0.12);
+      tc.setHex(0x8f8b80).multiplyScalar(0.92 + hash3(i, k, 1) * 0.12);
       M.quad([xa, tp, zb], [xb, tp, zb], [xb, tp, za], [xa, tp, za], [0, 1, 0], tc.r, tc.g, tc.b);
       for (const [dx, dz, n, f] of SIDES) {
         const nb = get(i + dx, k + dz);
@@ -618,7 +672,8 @@ export function createPlace(ctx) {
         for (let y = Math.max(hn, Math.round(bot / S) * S); y < tp - 1e-3; y += S) {
           // 相方積み: 石ごとに色を揺らし、ときどき目地の影
           const h = hash3(i * 3 + dx, Math.round(y * 2), k * 3 + dz);
-          tc.setHex(h < 0.12 ? 0x9c9078 : (h < 0.55 ? STONE : 0xbfb497)).multiplyScalar(f);
+          // 写真の石垣は風化した灰色の琉球石灰岩(黒ずみ・苔まじり)
+          tc.setHex(h < 0.12 ? 0x6d6a62 : (h < 0.5 ? 0x98938a : (h < 0.85 ? 0x8a867b : 0x7f8574))).multiplyScalar(f);
           sideQuad(M, dx, dz, xa, xb, za, zb, y, y + S, n, tc.r, tc.g, tc.b);
         }
       }
@@ -671,9 +726,26 @@ export function createPlace(ctx) {
       const x = x0 + (i + 0.2 + hash3(i, k, 78) * 0.6) * VC, z = z0 + (k + 0.2 + hash3(i, k, 79) * 0.6) * VC;
       if (!free(x, z, 2.5)) continue;
       if (castleRings.some((r) => inPoly(r, x, z))) continue;
+      // 道・園路のすぐ脇と、門のまわりには植えない(写真のように道が見通せるように)
+      let nearWay = false;
+      for (let dk = -1; dk <= 1 && !nearWay; dk++) for (let di = -1; di <= 1; di++) {
+        const q = (k + dk) * nx + i + di;
+        if (q >= 0 && q < nx * nz && (cls[q] === 1 || cls[q] === 2 || cls[q] === 5)) { nearWay = true; break; }
+      }
+      if (nearWay || skipNear.some(([gx, gz]) => Math.hypot(x - gx, z - gz) < 16)) continue;
       spots[Math.floor(hash3(i, k, 80) * kinds.length)].push([x, top[c], z, 0.8 + hash3(i, k, 81) * 0.5]);
     }
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3();
+    if (P.sea) {   // 海洋博公園はヤシが多い(写真)。木の 3 割をヤシにする
+      const pg = [makePalm(4), makePalm(5)], pl = [[], []];
+      spots.forEach((L) => { for (let j = L.length - 1; j >= 0; j -= 3) pl[j % 2].push(L.splice(j, 1)[0]); });
+      pg.forEach((geo, n) => {
+        if (!pl[n].length) return;
+        const im = new THREE.InstancedMesh(geo, voxelMat, pl[n].length);
+        pl[n].forEach(([x, y, z], j) => im.setMatrixAt(j, m4.makeTranslation(x, y, z)));
+        im.castShadow = true; group.add(im);
+      });
+    }
     kinds.forEach((geo, n) => {
       const L = spots[n];
       if (!L.length) return;
@@ -685,14 +757,14 @@ export function createPlace(ctx) {
       im.castShadow = true; im.receiveShadow = true;
       group.add(im);
     });
-    // 国際通りのヤシ並木(通りの両わき、16m おき)
+    // 国際通りのヤシ(通りの両わき、36m おき。写真ではまばら)
     if (P.line && CITY) {
       const palms = [makePalm(1), makePalm(2), makePalm(3)], at = palms.map(() => []);
       let acc = 0;
       for (let n = 1; n < P.line.length; n++) {
         const [ax, az] = P.line[n - 1], [bx, bz] = P.line[n], L = Math.hypot(bx - ax, bz - az);
         const ux = (bx - ax) / L, uz = (bz - az) / L;
-        for (; acc < L; acc += 16) {
+        for (; acc < L; acc += 36) {
           for (const side of [-1, 1]) {
             const x = ax + ux * acc - uz * 8 * side, z = az + uz * acc + ux * 8 * side;
             if (!free(x, z, 1)) continue;
@@ -708,7 +780,61 @@ export function createPlace(ctx) {
         im.castShadow = true; group.add(im);
       });
     }
+    if (P.line && CITY) streetKit();
     tufts();
+  }
+  /** 国際通りの道具立て: 街灯・センターラインの破線・屋上の看板(写真に合わせて) */
+  function streetKit() {
+    const M = new Mesher(), tc = new THREE.Color();
+    const boxQ = (x, y, z, sx, sy, sz, hex) => {   // 軸そろえの箱(6 面)
+      tc.setHex(hex);
+      const a = [x - sx, y, z - sz], b = [x + sx, y + sy * 2, z + sz];
+      const X0 = a[0], X1 = b[0], Y0 = a[1], Y1 = b[1], Z0 = a[2], Z1 = b[2];
+      M.quad([X0, Y1, Z1], [X1, Y1, Z1], [X1, Y1, Z0], [X0, Y1, Z0], [0, 1, 0], tc.r, tc.g, tc.b);
+      for (const [dx, dz, n, f] of SIDES) sideQuad(M, dx, dz, X0, X1, Z0, Z1, Y0, Y1, n, tc.r * f, tc.g * f, tc.b * f);
+    };
+    let acc = 0;
+    for (let n = 1; n < P.line.length; n++) {
+      const [ax, az] = P.line[n - 1], [bx, bz] = P.line[n], L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L;
+      for (let t = 0; t < L; t += 6) {   // センターラインの破線(3m)
+        const x = ax + ux * t, z = az + uz * t, y = groundAt(x, z) + 0.03;
+        tc.setHex(0xf2f0e8);
+        const px = -uz * 0.12, pz = ux * 0.12, ex = ux * 3, ez = uz * 3;
+        M.quad([x - px, y, z - pz], [x + px, y, z + pz], [x + px + ex, y, z + pz + ez], [x - px + ex, y, z - pz + ez], [0, 1, 0], tc.r, tc.g, tc.b);
+      }
+      for (; acc < L; acc += 25) {       // 街灯
+        for (const side of [-1, 1]) {
+          const x = ax + ux * acc - uz * 6.8 * side, z = az + uz * acc + ux * 6.8 * side;
+          if (buildingAt(x, z) !== -Infinity) continue;
+          const y = groundAt(x, z);
+          boxQ(x, y, z, 0.12, 4.2, 0.12, 0x9ea3a6);
+          boxQ(x + uz * 0.6 * side, y + 8.2, z - ux * 0.6 * side, 0.5, 0.12, 0.5, 0x6d7276);
+          boxQ(x + uz * 0.6 * side, y + 8.0, z - ux * 0.6 * side, 0.35, 0.1, 0.35, 0xfff0c0);
+        }
+      }
+      acc -= L;
+    }
+    // 屋上の看板: 通りに面した建物の 4 割に、通りへ向けた板を立てる
+    const cols = [0xd8463a, 0xf4f4f0, 0x3c9a5f, 0x2f7fc1, 0xe8b23a];
+    blds.forEach((B, bi) => {
+      if (!B.street || B.h > 25 || hash3(bi, 8, 8) > 0.4) return;
+      // 通りの向き(いちばん近い区間)
+      let best = Infinity, ux = 1, uz = 0;
+      for (let n = 1; n < P.line.length; n++) {
+        const [ax, az] = P.line[n - 1], [bx, bz] = P.line[n], d = segDistX(B.f.cx, B.f.cz, ax, az, bx, bz);
+        if (d < best) { best = d; const L = Math.hypot(bx - ax, bz - az); ux = (bx - ax) / L; uz = (bz - az) / L; }
+      }
+      const w = Math.min(7, Math.max(3, B.f.w * 0.5)), hgt = 2 + hash3(bi, 8, 9) * 2.5, y = B.roof + 0.8;
+      const col = cols[Math.floor(hash3(bi, 9, 9) * cols.length)];
+      for (let t = -w / 2; t < w / 2; t += 0.5) {    // 板を 0.5m の箱の並びで
+        const x = B.f.cx + ux * t, z = B.f.cz + uz * t;
+        if (buildingAt(x, z) < B.roof - 0.5) continue;
+        boxQ(x, y, z, 0.26, hgt / 2, 0.26, Math.abs(t) < w / 2 - 0.6 && hash3(Math.round(t * 2), bi, 3) < 0.25 ? 0xffffff : col);
+        if (Math.abs(Math.abs(t) - w / 2 + 0.75) < 0.3) boxQ(x, B.roof, z, 0.1, 0.4, 0.1, 0x55595c);
+      }
+    });
+    const m = new THREE.Mesh(M.build(), voxelMat); m.castShadow = true; m.receiveShadow = true;
+    group.add(m);
   }
   /** 草むら・花を緑地に散らす */
   function tufts() {

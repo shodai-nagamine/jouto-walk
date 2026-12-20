@@ -2,8 +2,8 @@
 // place-voxel.html?place=shuri / ?place=kokusai。作りは kodomo_voxel.js と同じ。
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 import * as THREE from './lib/three.module.js';
-import { createPlace, PLACES } from './place_voxel.js?v=2';
-import { createPeople } from './place_people.js?v=2';
+import { createPlace, PLACES } from './place_voxel.js?v=3';
+import { createPeople } from './place_people.js?v=3';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -57,8 +57,10 @@ for (const sp of P.spots) {
 // ?spot=seiden&dist=40&yaw=0.8&pitch=0.6 で始めの眺めを変えられる
 goSpot(P.spots.find((s) => s.id === (Q.get('spot') ?? P.start)) ?? P.spots[0], false);
 for (const k of ['dist', 'yaw', 'pitch']) if (Q.has(k)) view[k] = +Q.get(k);
+// ?x=..&z=.. で見る中心を直接指定(写真と同じ場所から見比べる用)
+if (Q.has('x') && Q.has('z')) { view.x = +Q.get('x'); view.z = +Q.get('z'); view.y = place.groundAt(view.x, view.z); }
 const hh = new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Tokyo' }).format(new Date());
-msg.textContent = `いま${hh}ごろの人出の目安: ${people.count}人 ・ © PLATEAU / OSM / 国勢調査`;
+msg.textContent = `いま${hh}ごろの人出の目安: ${people.count}人 ・ © ${P.data ? '国土地理院' : 'PLATEAU'} / OSM / 国勢調査`;
 
 // ------------------------------------------------ 操作
 const ptrs = new Map();
@@ -85,7 +87,7 @@ el.addEventListener('pointermove', (e) => {
       if (P.length > 1 && last.span) view.dist = clampDist(view.dist * last.span / span);
     } else {
       view.yaw -= dx * 0.006;
-      view.pitch = Math.min(1.45, Math.max(0.25, view.pitch + dy * 0.004));
+      view.pitch = Math.min(1.45, Math.max(0.1, view.pitch + dy * 0.004));
     }
   }
   last = { n: P.length, cx, cy, span };
