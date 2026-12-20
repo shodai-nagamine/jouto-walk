@@ -10,6 +10,7 @@
 // 共通部品は voxel.js(VoxelBuilder / voxelTree)だけを使い、kodomo.js には触らない。
 import * as THREE from './lib/three.module.js';
 import { VoxelBuilder, voxelMat, voxelTree, hash3 } from './voxel.js';
+import { LANDMARKS, tsuboyaSites } from './place_landmarks.js?v=6';
 
 const TILE = 1000, HALF = TILE / 2;
 const VC = 2, VH = 0.5;            // 地形の箱: 横 2m・高さ 0.5m
@@ -61,6 +62,100 @@ export const PLACES = {
       { id: 'tenbusu', name: 'てんぶす那覇', x: -4296, z: 770, dist: 100, note: '国際通りのまん中あたり。伝統工芸館と広場がある' },
       { id: 'sakurazaka', name: '桜坂', x: -4202, z: 940, dist: 80, note: '桜坂劇場のまわりは、昔ながらの飲み屋街' },
       { id: 'asato', name: '安里', x: -3930, z: 610, dist: 110, note: '国際通りの東の端。ゆいレール牧志駅がすぐそば' },
+    ],
+  },
+  naminoue: {
+    title: 'ボクセル波上宮',
+    box: [-6250, 150, -5900, 500],
+    mode: 'city',
+    sea: true,
+    extra: './data/place_naminoue_x.json',   // tools/fetch_place_extra.py(OSM の砂浜・境内の建物)
+    // 作り直す建物(PLATEAU の箱は積まない): 拝殿・本殿・手水舎・鳥居・護国寺・天尊廟
+    clear: [[-6102, 287, 22], [-6106, 322, 5], [-6104, 334, 5], [-6110, 306, 5], [-6080, 305, 12], [-6055, 364, 16], [-6013, 410, 7], [-6038, 429, 6]],
+    start: 'honden',
+    spots: [
+      { id: 'honden', name: '波上宮', x: -6100, z: 295, dist: 70, note: '海に突き出た崖の上の神社。琉球八社のひとつで「なんみんさん」と呼ばれる' },
+      { id: 'beach', name: '波の上ビーチ', x: -6010, z: 233, dist: 90, note: '那覇の街なかにある砂浜。波上宮の崖を見上げられる' },
+      { id: 'gokokuji', name: '護国寺', x: -6049, z: 358, dist: 60, note: '琉球で最も古い真言宗のお寺のひとつ' },
+      { id: 'tenson', name: '天尊廟', x: -6013, z: 411, dist: 50, note: '久米の人たちがまつった中国風の廟。赤い門が目印' },
+      { id: 'bridge', name: '波の上橋', x: -6180, z: 250, dist: 110, note: '海の上を通る臨港道路。ビーチの西側をまたぐ' },
+      { id: 'tsushimamaru', name: '対馬丸記念館', x: -5933, z: 354, dist: 60, note: '1944年に沈められた学童疎開船・対馬丸の記念館' },
+    ],
+  },
+  shikinaen: {
+    title: 'ボクセル識名園',
+    box: [-1880, 1990, -1410, 2280],
+    mode: 'green',
+    extra: './data/place_shikinaen_x.json',
+    clear: [[-1682, 2100, 22], [-1658, 2149, 6], [-1678, 2124, 12], [-1666, 2112, 10]],   // 御殿・六角堂は作り直す
+    start: 'pond',
+    spots: [
+      { id: 'pond', name: '心字池', x: -1673, z: 2155, dist: 90, note: '「心」の字をかたどった池。石橋と六角堂がうかぶ琉球王家の別邸の庭' },
+      { id: 'gate', name: '正門', x: -1741, z: 2010, dist: 60, note: '識名園の入口。ここから石畳の園路をくだっていく' },
+    ],
+  },
+  fukushuen: {
+    title: 'ボクセル福州園',
+    box: [-5720, 520, -5510, 720],
+    mode: 'green',
+    extra: './data/place_fukushuen_x.json',
+    clear: [[-5634.7, 576, 7], [-5655, 608, 6], [-5635, 599, 10], [-5566, 670, 6], [-5575, 660, 6], [-5593, 673, 10]],   // 門・楼閣・広間・滝の池は作り直す
+    start: 'pond',
+    spots: [
+      { id: 'pond', name: '池と楼閣', x: -5655, z: 595, dist: 60, note: '那覇市と福州市の友好でつくられた中国式の庭園。池のまわりに楼閣が建つ' },
+      { id: 'falls', name: '滝の池', x: -5585, z: 656, dist: 50, note: '園の東側の池。岩山から滝が落ちる' },
+      { id: 'gate', name: '入口', x: -5632, z: 574, dist: 45, note: '白い壁と黒い瓦の門から入る。屋根の端が反りあがっている' },
+    ],
+  },
+  tsuboya: {
+    title: 'ボクセル壺屋やちむん通り',
+    box: [-4240, 990, -3840, 1300],
+    mode: 'city',
+    extra: './data/place_tsuboya_x.json',
+    // 店・登り窯・うふシーサーを置く所は、PLATEAU の建物を積まない(中心が半径内)
+    get clear() { return [...tsuboyaSites().map((s) => [s.x, s.z, 6.5]), [-3903, 1192, 12], [-4050, 1172, 10], [-4196, 1115, 5]]; },
+    // 壺屋やちむん通り(ひめゆり通り → 壺屋の東)。石畳の坂道に焼き物の店が並ぶ
+    line: [[-4180, 1053], [-4140, 1089], [-4131, 1117], [-4119, 1128], [-4062, 1142], [-4006, 1169], [-3986, 1196], [-3957, 1218], [-3909, 1240], [-3876, 1256]],
+    strip: 70,
+    lane: true,       // 国際通りのような車道の歩道・街灯は付けない(石畳の細い道)
+    start: 'street',
+    spots: [
+      { id: 'street', name: 'やちむん通り', x: -4070, z: 1140, dist: 70, note: '琉球石灰岩の石畳に、壺屋焼の窯元や店が約400m並ぶ' },
+      { id: 'museum', name: '壺屋焼物博物館', x: -4129, z: 1047, dist: 60, note: '壺屋焼の歴史がわかる博物館' },
+      { id: 'shisa', name: 'うふシーサー', x: -4196, z: 1115, dist: 40, note: 'ひめゆり通りの入口に座る大きなシーサー' },
+      { id: 'agarinunobori', name: '東ヌ窯', x: -3903, z: 1192, dist: 50, note: '斜面に沿って焼き物を焼く登り窯。赤瓦の屋根がかかる' },
+    ],
+  },
+  ichiba: {
+    title: 'ボクセル公設市場',
+    box: [-4520, 770, -4250, 1100],
+    mode: 'city',
+    extra: './data/place_ichiba_x.json',
+    // 新しい市場の建物と、通りの両側の店は作り直す(アーケードごと 1 つの細長い箱になっていた PLATEAU の建物は積まない)
+    clear: [[-4386, 975, 27], [-4404, 841, 2], [-4396, 840, 2], [-4381, 910, 2], [-4370, 904, 2], [-4355, 1006, 2], [-4346, 1010, 2], [-4341, 818, 2], [-4314, 1052, 2], [-4285, 1083, 2]],
+    start: 'ichiba',
+    spots: [
+      { id: 'ichiba', name: '第一牧志公設市場', x: -4381, z: 966, dist: 70, note: '「那覇の台所」。2023年に建て替え。1階で買った魚を2階で料理してもらえる' },
+      { id: 'hondori', name: '市場本通り', x: -4400, z: 860, dist: 60, note: '国際通りから市場へ続くアーケード街' },
+      { id: 'heiwa', name: '平和通り', x: -4330, z: 880, dist: 60, note: 'お土産や服の店が並ぶアーケード' },
+      { id: 'kogeikan', name: '伝統工芸館', x: -4281, z: 792, dist: 60, note: 'てんぶす那覇の中。紅型や漆器の体験ができる' },
+    ],
+  },
+  onoyama: {
+    title: 'ボクセル奥武山公園',
+    box: [-6100, 1950, -5460, 2520],
+    mode: 'green',
+    extra: './data/place_onoyama_x.json',
+    // 野球場のスタンド・武道館・世持神社は作り直す(PLATEAU の大きな箱は積まない)
+    clear: [[-5922, 2148, 14], [-5986, 2097, 5], [-5855, 2066, 30], [-5787, 2062, 25], [-5760, 2160, 7], [-5646, 2162, 4]],
+    start: 'stadium',
+    spots: [
+      { id: 'stadium', name: 'セルラースタジアム', x: -5906, z: 2202, dist: 140, note: '沖縄セルラースタジアム那覇。プロ野球の試合も開かれる球場' },
+      { id: 'budokan', name: '県立武道館', x: -5800, z: 2064, dist: 90, note: '屋根が反りあがった形の武道館' },
+      { id: 'track', name: '陸上競技場', x: -5587, z: 2088, dist: 140, note: '奥武山陸上競技場。サッカーの試合にも使う' },
+      { id: 'yomochi', name: '世持神社', x: -5760, z: 2160, dist: 50, note: '産業の神様をまつる神社' },
+      { id: 'pool', name: '水泳プール', x: -5511, z: 2247, dist: 80, note: '奥武山水泳プール' },
+      { id: 'station', name: '奥武山公園駅', x: -5714, z: 2494, dist: 80, note: 'ゆいレールの駅。公園の南東の入口' },
     ],
   },
 };
@@ -175,6 +270,12 @@ export function createPlace(ctx) {
       }
     }
     await Promise.all(jobs);
+    if (P.extra) {   // タイルに無い OSM の細かいもの(世界座標のまま)。tools/fetch_place_extra.py
+      try {
+        const d = await (await fetch(P.extra)).json();
+        tiles.set('extra', { d, offX: HALF, offZ: HALF, n: 0, cell: 5, terrain: null });
+      } catch { /* 無くても街はできる */ }
+    }
   }
   function demAt(x, z) {
     const t = tiles.get(`${Math.round(x / TILE)},${Math.round(z / TILE)}`) ?? tiles.values().next().value;
@@ -205,9 +306,9 @@ export function createPlace(ctx) {
   }
 
   // ------------------------------------------------ 地形
-  // cls: 0=地面 1=道路 2=歩道・石畳 3=緑地 4=水 5=御庭 6=国際通りの歩道 7=砂浜
+  // cls: 0=地面 1=道路 2=歩道・石畳 3=緑地 4=水 5=御庭 6=国際通りの歩道 7=砂浜 8=芝のグラウンド 9=トラック 10=土のグラウンド 11=石畳
   const GROUND = CITY ? 0xcbc4b4 : 0x6f9c49;
-  const CLS_RGB = [GROUND, 0x5b5e63, CITY ? 0xb9ae9a : 0xd9ccaa, 0x6f9c49, P.sea ? 0x35a6b5 : 0x4e8aa0, 0, 0xb0ada3, 0xefe4c6];
+  const CLS_RGB = [GROUND, 0x5b5e63, CITY ? 0xb9ae9a : 0xd9ccaa, 0x6f9c49, P.sea ? 0x35a6b5 : 0x4e8aa0, 0, 0xb0ada3, 0xefe4c6, 0x7fb84f, 0xb5553c, 0xc9a874, 0xd8cdb4];
   function buildGround() {
     const x0 = bx0, z0 = bz0, nx = Math.ceil((bx1 - bx0) / VC), nz = Math.ceil((bz1 - bz0) / VC);
     const top = new Float32Array(nx * nz), cls = new Uint8Array(nx * nz), mask = new Uint8Array(nx * nz);
@@ -229,6 +330,7 @@ export function createPlace(ctx) {
     };
     for (const p of gather('parks')) { paint(p.pts, 3); if (p.name) parkRings.push(p.pts); }
     for (const r of gather('sand')) paint(r.pts, 7);
+    for (const r of gather('pitches')) paint(r.pts, r.k === 'track' ? 9 : (r.surface === 'dirt' || r.surface === 'sand' ? 10 : 8));
     for (const r of gather('roads')) paint(r.pts, 1);
     // 歩道・園路(線)は幅 2m で塗る
     for (const w of gather('footways')) {
@@ -249,11 +351,16 @@ export function createPlace(ctx) {
       });
     }
     // 国際通りの歩道(中心線から 6〜12m の道路以外)はタイル敷きの色にする
-    if (P.line) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+    if (P.line && !P.lane) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
       const c = k * nx + i;
       if (cls[c] === 1 || cls[c] === 4) continue;
       const d = lineDist(P.line, x0 + (i + 0.5) * VC, z0 + (k + 0.5) * VC);
       if (d >= 5 && d <= 12) cls[c] = 6;
+    }
+    // やちむん通り: 幅 5m ほどの石畳(写真では琉球石灰岩の白っぽい石)
+    if (P.lane) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      const c = k * nx + i;
+      if (lineDist(P.line, x0 + (i + 0.5) * VC, z0 + (k + 0.5) * VC) <= 3) cls[c] = 11;
     }
     // 海: 標高が 0.3m 未満の所(国土地理院のタイルが無い海は -2m になっている)
     if (P.sea) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
@@ -297,6 +404,7 @@ export function createPlace(ctx) {
           tc.setHex(Math.abs(v) < 2.5 ? 0xe9e1d0 : (Math.floor((v + 100) / 2) % 2 ? 0xb4523c : 0xe4d9c6));
           void u;
         } else if (cls[c] === 6) tc.setHex((i + k) % 2 ? 0xb9b5ab : 0xa7a399);   // 歩道(写真では灰色の舗装)
+        else if (cls[c] === 11) tc.setHex(hash3(i, k, 11) < 0.5 ? 0xd8cdb4 : (hash3(i, k, 12) < 0.5 ? 0xcabd9f : 0xe2d8c2));
         else tc.setHex(CLS_RGB[cls[c]]);
         M.quad([xa, h, zb], [xb, h, zb], [xb, h, za], [xa, h, za], [0, 1, 0], tc.r * j, tc.g * j, tc.b * j);
         for (const [dx, dz, n, f] of SIDES) {
@@ -577,6 +685,7 @@ export function createPlace(ctx) {
   let castleCenter = null;
   const castleHalls = [];   // 城内の PLATEAU 建物(書院・黄金御殿など)は赤瓦の殿舎に置き換える
   function prepCastle() {
+    for (const c of P.clear ?? []) skipNear.push(c);
     if (CITY) return;
     const list = gather('castle');
     const by = Object.fromEntries(list.map((c) => [c.name, c]));
@@ -694,6 +803,18 @@ export function createPlace(ctx) {
     wallCells = cells;
   }
   let wallCells = null;
+
+  // ------------------------------------------------ 名所の建物(place_landmarks.js)
+  // 名所ごとの造形は place_landmarks.js の LANDMARKS[place](api)。PLATEAU の建物と重なる所は
+  // P.clear([x, z, 半径])で建物を積まないようにしておく。
+  function buildLandmarks() {
+    const fn = LANDMARKS[ctx.place];
+    if (!fn) return;
+    const named = gather('named'), footways = gather('footways'), water = gather('water');
+    fn({ THREE, group, P, VoxelBuilder, voxelMat, hash3, Mesher, SIDES, sideQuad,
+      demAt, groundAt, surfaceAt, buildingAt, placeModel, addSolid, frameOf, inPoly,
+      named, footways, water, find: (name) => named.find((e) => e.name === name) });
+  }
   const wallAt = (x, z) => {
     const e = wallCells?.get(Math.floor(x / 0.5) * 100003 + Math.floor(z / 0.5));
     return e ? e[3] : -Infinity;
@@ -768,7 +889,7 @@ export function createPlace(ctx) {
       group.add(im);
     });
     // 国際通りのヤシ(通りの両わき、36m おき。写真ではまばら)
-    if (P.line && CITY) {
+    if (P.line && CITY && !P.lane) {
       const palms = [makePalm(1), makePalm(2), makePalm(3)], at = palms.map(() => []);
       let acc = 0;
       for (let n = 1; n < P.line.length; n++) {
@@ -790,7 +911,7 @@ export function createPlace(ctx) {
         im.castShadow = true; group.add(im);
       });
     }
-    if (P.line && CITY) streetKit();
+    if (P.line && CITY && !P.lane) streetKit();
     tufts();
   }
   /** 国際通りの道具立て: 街灯・センターラインの破線・屋上の看板(写真に合わせて) */
@@ -924,6 +1045,7 @@ export function createPlace(ctx) {
       meshBuildings();
       buildCastle();
       await buildWalls();
+      buildLandmarks();
       onStep('木を植えています…');
       plant();
     },

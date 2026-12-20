@@ -3,9 +3,9 @@
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 // 右下の「歩く」で歩くモード(place_walk.js)。?walk を付けると歩くモードで始まる。
 import * as THREE from './lib/three.module.js';
-import { createPlace, PLACES } from './place_voxel.js?v=4';
+import { createPlace, PLACES } from './place_voxel.js?v=6';
 import { createPeople } from './place_people.js?v=4';
-import { createWalker } from './place_walk.js?v=4';
+import { createWalker } from './place_walk.js?v=5';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -42,7 +42,13 @@ const msg = document.getElementById('msg');
 await place.load((t) => { msg.textContent = t; });
 const B = place.bounds();
 msg.textContent = '人を歩かせています…';
+const nScene = scene.children.length;
 const people = await createPeople({ scene, place, P });
+// ?clean で画面の部品と人を隠す(写真との見比べ用)
+if (Q.has('clean')) {
+  for (const sel of ['#hud', '#back', '#toast', '#zones', '#places', '#walk', 'button']) document.querySelectorAll(sel).forEach((e) => { e.style.display = 'none'; });
+  scene.children.slice(nScene).forEach((o) => { o.visible = false; });
+}
 
 let walker = null;
 // 名所へ飛ぶボタン
@@ -61,6 +67,8 @@ for (const sp of P.spots) {
 // ?spot=seiden&dist=40&yaw=0.8&pitch=0.6 で始めの眺めを変えられる
 goSpot(P.spots.find((s) => s.id === (Q.get('spot') ?? P.start)) ?? P.spots[0], false);
 for (const k of ['dist', 'yaw', 'pitch']) if (Q.has(k)) view[k] = +Q.get(k);
+// ?fov=60 で画角を広げる(写真と同じ見え方にそろえる用)
+if (Q.has('fov')) { camera.fov = +Q.get('fov'); camera.updateProjectionMatrix(); }
 // ?x=..&z=.. で見る中心を直接指定(写真と同じ場所から見比べる用)
 if (Q.has('x') && Q.has('z')) { view.x = +Q.get('x'); view.z = +Q.get('z'); view.y = place.groundAt(view.x, view.z); }
 const hh = new Intl.DateTimeFormat('ja-JP', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Tokyo' }).format(new Date());

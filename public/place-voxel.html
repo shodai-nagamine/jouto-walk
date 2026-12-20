@@ -14,8 +14,7 @@
   #zones button { flex: none; border: 0; border-radius: 16px; padding: 7px 12px; background: #fffd; color: #23343f; font-size: 13px; box-shadow: 0 1px 4px #0002; }
   #toast { position: fixed; left: 50%; top: 58px; transform: translateX(-50%); max-width: 86vw; background: #fffe; border-radius: 10px;
     padding: 8px 12px; font-size: 13px; box-shadow: 0 2px 8px #0003; opacity: 0; transition: opacity .4s; pointer-events: none; }
-  #places { position: fixed; right: 10px; top: 42px; display: flex; flex-direction: column; gap: 4px; }
-  #places a { background: #fffd; border-radius: 12px; padding: 4px 9px; font-size: 12px; color: #23343f; text-decoration: none; text-align: center; }
+  #places { position: fixed; right: 10px; top: 42px; background: #fffd; border: 0; border-radius: 12px; padding: 4px 8px; font-size: 13px; color: #23343f; }
   #back { position: fixed; right: 10px; top: 10px; background: #fffd; border-radius: 14px; padding: 6px 10px; font-size: 12px; color: #23343f; text-decoration: none; }
 </style>
 </head>
@@ -24,7 +23,14 @@
 <a id="back" href="./">城東小あるきへ</a>
 <div id="toast"></div>
 <div id="zones"></div>
-<div id="places"><a href="?place=shuri">首里城</a><a href="?place=kokusai">国際通り</a><a href="?place=churaumi">美ら海</a><a href="kodomo-voxel.html">こどもの国</a></div>
-<script type="module" src="./place_voxel_page.js?v=4"></script>
+<select id="places" onchange="location.href=this.value">
+  <option value="?place=shuri">首里城</option><option value="?place=kokusai">国際通り</option>
+  <option value="?place=ichiba">公設市場</option><option value="?place=tsuboya">やちむん通り</option>
+  <option value="?place=naminoue">波上宮</option><option value="?place=fukushuen">福州園</option>
+  <option value="?place=shikinaen">識名園</option><option value="?place=onoyama">奥武山公園</option>
+  <option value="?place=churaumi">美ら海</option><option value="kodomo-voxel.html">こどもの国</option>
+</select>
+<script>{const q=new URLSearchParams(location.search).get('place')||'shuri';const s=document.getElementById('places');for(const o of s.options)if(o.value==='?place='+q)o.selected=true;}</script>
+<script type="module" src="./place_voxel_page.js?v=6"></script>
 </body>
 </html>
