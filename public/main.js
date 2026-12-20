@@ -7,6 +7,8 @@ import { createNearGround, patchNearGround } from './nearground.js';
 import { createZoo } from './zoo.js';
 import { createKodomo } from './kodomo.js';
 import { makeExcavator, poseExcavator, excavatorCycle, excavatorStats, lowestY, LIMITS as EXC_LIMITS, CAB_EYE, BUCKET_LOAD, REST_POSE } from './excavator.js';
+import { createSky } from './sky.js';
+import { createQuality } from './quality.js';
 import { loadTransit, jstNow, yuiTrains, busShapes, busTrips } from './transit_live.js';
 import { makeYuiTrain, makeLiveBus } from './transit_models.js';
 
@@ -263,25 +265,17 @@ scene.fog = new THREE.Fog(SKY_BOT.getHex(), 260, 1250);
 // 離れたぶん反対側が遠のいてカメラの far(2600m)で切れ、空に黒い穴が開く。
 // タイルを増やすと必ず出る(2タイルで x=-1500 に立つと反対側は 3500m)。
 // そのため階調はワールド座標ではなく **ドーム内のローカル座標** から取る。
-const sky = new THREE.Mesh(
-  new THREE.SphereGeometry(2000, 24, 16),
-  new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
-    uniforms: { top: { value: SKY_TOP }, bot: { value: SKY_BOT } },
-    vertexShader: `varying float h;
-      void main(){ h = normalize(position).y;
-        gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 bot; varying float h;
-      void main(){ gl_FragColor = vec4(mix(bot, top, clamp(h*1.5+0.08,0.0,1.0)), 1.0); }`,
-  })
-);
+// 空の描画本体は sky.js(太陽の円盤・ハロ・夕焼け)。sun は直後に作るので色は後から渡す
+const SUN_DIR = new THREE.Vector3(150, 260, 110).normalize();
+const SUN_COL = new THREE.Color(0xfff2dc);
+const { mesh: sky, fx: skyFx } = createSky({ top: SKY_TOP, bot: SKY_BOT, sunDir: SUN_DIR, sunColor: SUN_COL });
 scene.add(sky);
 
 const hemi = new THREE.HemisphereLight(0xbcd9ea, 0x6f6a55, 1.5);
 scene.add(hemi);
-// 太陽の向き(単位ベクトル)。realnaha.js が実際の時刻から書き換える
-const SUN_DIR = new THREE.Vector3(150, 260, 110).normalize();
+// 太陽の向き SUN_DIR は上で定義(realnaha.js が実際の時刻から書き換える)
 const sun = new THREE.DirectionalLight(0xfff2dc, 2.3);
+skyFx.sunCol.value = sun.color;   // 空の太陽色を実際の光の色(realnahaが書き換える)に合わせる
 sun.castShadow = true;
 sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
 const SH = TOUCH ? 70 : 105;   // 影を描く範囲(プレイヤー中心 ±SH m)
@@ -8058,38 +8052,7 @@ let sigLast = -1;              // 信号の灯火を書き換えた最後の時�
 
 // ---------------------------------------------------------------- 画質の自動調整
 // 端末の性能は事前に分からないので、実測fpsが足りなければ段階的に軽くする。
-let qLevel = 0, fpsAcc = 0, fpsN = 0, qCool = 0;
-function degrade() {
-  if (qLevel >= 3) return qLevel;
-  qLevel++;
-  if (qLevel === 1) {
-    // 影の解像度を落とす(mapを捨てると次のフレームで作り直される)
-    sun.shadow.mapSize.set(512, 512);
-    sun.shadow.map?.dispose(); sun.shadow.map = null;
-  } else if (qLevel === 2) {
-    renderer.setPixelRatio(1);
-  } else {
-    // 影そのものを止める。シェーダを組み直す必要があるので全マテリアルに通知する
-    renderer.shadowMap.enabled = false;
-    scene.traverse((o) => {
-      if (!o.material) return;
-      for (const m of [].concat(o.material)) m.needsUpdate = true;
-    });
-  }
-  console.log(`画質を段階${qLevel}へ`);
-  return qLevel;
-}
-
-function autoQuality(dt, now) {
-  if (qLevel >= 3 || now < qCool) return;
-  fpsAcc += dt; fpsN++;
-  if (fpsN < 90) return;                       // 1.5秒ぶんで判断
-  const fps = fpsN / fpsAcc;
-  fpsAcc = 0; fpsN = 0;
-  if (fps >= 40) return;
-  degrade();
-  qCool = now + 4000;                          // 効果が出るまで様子を見る
-}
+const quality = createQuality({ renderer, sun, scene, touch: TOUCH });
 
 function tick() {
   requestAnimationFrame(tick);
@@ -8098,7 +8061,7 @@ function tick() {
   const active = started;
   if (active && !running) { running = true; t0 = now - elapsed * 1000; }
   if (!active) running = false;
-  if (active) autoQuality(dt, now);
+  quality.update();   // quality.js: 実測で画質を段階調整(?q= 固定 / ?stats 表示)
 
   // バス(バス停で少し停まる。端まで行ったら折り返す=上り下り)。
   // 乗車中はプレイヤーを座席へ貼り付けるので、必ずプレイヤー更新より先に動かす。
@@ -9496,7 +9459,7 @@ addEventListener('keydown', (e) => {
 window.dbg = { dio, player, seesaa, groundAt, supportY, blocked, onRoad, rstore, scene, camera,
   // ペインが隠れていると rAF が止まり、canvas が古い絵のままになる。確認用に手で描く
   draw: () => renderer.render(scene, camera),
-  world, renderer, degrade, quality: () => qLevel, setFly, railPaths, railAt,
+  world, renderer, quality: () => quality.level(), qualityCtl: quality, setFly, railPaths, railAt,
   council, councilPosts, showCouncil, buses, trains, bstore, sigPhase, signals,
   rmap, bmap, hashInsert, hashRemove, distToBuilding,
   // タイル関係(検証用)
@@ -10597,7 +10560,7 @@ $('meta').textContent =
 // 実際の時刻の空・那覇のいまの天気・スマホの現在地。中身は realnaha.js
 const realNaha = createRealNaha({
   scene, camera, sun, hemi, renderer, player, say, groundAt, touch: TOUCH,
-  skyTop: SKY_TOP, skyBot: SKY_BOT, airFog: AIR_FOG, sunDir: SUN_DIR, lampMat: LAMP_MAT, lampArmMat: LAMP_ARM_MAT,
+  skyTop: SKY_TOP, skyBot: SKY_BOT, airFog: AIR_FOG, sunDir: SUN_DIR, skyFx, lampMat: LAMP_MAT, lampArmMat: LAMP_ARM_MAT,
   bldgMats: buildingMaterials, worldBounds: () => WORLD_B,
   isDio: () => !!dio?.isOn(),
   onTeleport(x, z) { player.x = x; player.z = z; seatOnSpawn(); },
