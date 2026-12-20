@@ -9,6 +9,8 @@
 //
 // main.js の内部には触らず、必要なものは createRealNaha(ctx) で受け取る。
 import * as THREE from './lib/three.module.js';
+import { stepWet } from './wet.js';
+import { windowMaskTexture, patchWindowGlow, WIN_U, litFraction, jstHours } from './windows.js';
 
 const ORIGIN = { lat: 26.2233, lon: 127.7322 };   // world 座標の原点(城東小まわり)
 const M_LAT = 111320.0;
@@ -75,40 +77,17 @@ const WX_MODES = [['now', null], ['clear', 0], ['cloud', 3], ['rain', 63], ['sto
 const c1 = new THREE.Color(), c2 = new THREE.Color();
 function lerpHex(a, b, t, out) { return out.copy(c1.setHex(a)).lerp(c2.setHex(b), t); }
 
-/** 窓の灯り(facadeTexture と同じ割り付け: 4層 × 8窓)。点いている窓だけ明るい。 */
-function windowGlowTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d');
-  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
-  const CW = 32, CH = 64;
-  let s = 7;
-  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  for (let row = 0; row < 4; row++) {
-    for (let k = 0; k < 8; k++) {
-      if (rnd() > 0.48) continue;                   // 半分ほどが点いている
-      const warm = rnd();
-      g.fillStyle = warm > 0.3 ? `rgb(255,${200 + warm * 30 | 0},${120 + warm * 40 | 0})`
-                               : 'rgb(200,225,255)';  // 蛍光灯の白
-      g.fillRect(k * CW + 7, row * CH + 15, CW - 14, CH - 34);
-    }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
 export function createRealNaha(ctx) {
   const { scene, camera, sun, hemi, skyTop, skyBot, airFog, renderer, player,
     bldgMats, worldBounds, say, onTeleport, skyFx } = ctx;
 
   // ------------------------------------------------ 窓の灯り
-  const glow = windowGlowTexture();
+  const glow = windowMaskTexture();   // 窓の形だけ。点く窓・色は windows.js のシェーダが決める
   const mats = bldgMats();
   // facade は窓の位置と合わせた灯り、民家は自分の柄をうっすら暖色に光らせる
   mats[0].emissiveMap = glow; mats[0].emissive = new THREE.Color(0);
   mats[1].emissiveMap = mats[1].map; mats[1].emissive = new THREE.Color(0);
+  patchWindowGlow(mats[0]);
   mats[0].needsUpdate = mats[1].needsUpdate = true;
   // 街灯の頭(main.js の電柱が使う)
   const lampMat = ctx.lampMat;
@@ -274,6 +253,8 @@ export function createRealNaha(ctx) {
     // 夜: 窓・街灯・星
     const night = THREE.MathUtils.clamp((2 - altDeg) / 8, 0, 1);
     state.night = night;
+    // 点灯する窓の割合は那覇の時刻で変わる(夜モードを手で選んだときは22時ごろ)
+    WIN_U.uLit.value = litFraction(mode === 'now' ? jstHours(now) : 22);
     mats[0].emissive.setScalar(night * 1.15);
     mats[1].emissive.setRGB(night * 0.16, night * 0.11, night * 0.05);
     if (lampMat) lampMat.color.setRGB(0.55 + night * 0.45, 0.55 + night * 0.38, 0.5 + night * 0.15)
@@ -296,6 +277,9 @@ export function createRealNaha(ctx) {
       skyBot.lerp(c1.setRGB(0.85, 0.88, 1), f * 0.8);
       flash = Math.max(0, flash - dt * 3.2);
     }
+
+    // 雨に濡れた路面(wet.js)。箱庭では乾いた模型のまま
+    stepWet(dt, dio ? 0 : wx.rain);
 
     // 雨
     rain.visible = !dio && wx.rain > 0 && !document.body.classList.contains('under');

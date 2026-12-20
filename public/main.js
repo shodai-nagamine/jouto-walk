@@ -7984,38 +7984,6 @@ let sigLast = -1;              // 信号の灯火を書き換えた最後の時�
 // ---------------------------------------------------------------- 画質の自動調整
 // 端末の性能は事前に分からないので、実測fpsが足りなければ段階的に軽くする。
 const quality = createQuality({ renderer, sun, scene, touch: TOUCH });
-let qLevel = 0, fpsAcc = 0, fpsN = 0, qCool = 0;
-function degrade() {
-  if (qLevel >= 3) return qLevel;
-  qLevel++;
-  if (qLevel === 1) {
-    // 影の解像度を落とす(mapを捨てると次のフレームで作り直される)
-    sun.shadow.mapSize.set(512, 512);
-    sun.shadow.map?.dispose(); sun.shadow.map = null;
-  } else if (qLevel === 2) {
-    renderer.setPixelRatio(1);
-  } else {
-    // 影そのものを止める。シェーダを組み直す必要があるので全マテリアルに通知する
-    renderer.shadowMap.enabled = false;
-    scene.traverse((o) => {
-      if (!o.material) return;
-      for (const m of [].concat(o.material)) m.needsUpdate = true;
-    });
-  }
-  console.log(`画質を段階${qLevel}へ`);
-  return qLevel;
-}
-
-function autoQuality(dt, now) {
-  if (qLevel >= 3 || now < qCool) return;
-  fpsAcc += dt; fpsN++;
-  if (fpsN < 90) return;                       // 1.5秒ぶんで判断
-  const fps = fpsN / fpsAcc;
-  fpsAcc = 0; fpsN = 0;
-  if (fps >= 40) return;
-  degrade();
-  qCool = now + 4000;                          // 効果が出るまで様子を見る
-}
 
 function tick() {
   requestAnimationFrame(tick);
@@ -9381,7 +9349,7 @@ addEventListener('keydown', (e) => {
 window.dbg = { dio, player, seesaa, groundAt, supportY, blocked, onRoad, rstore, scene, camera,
   // ペインが隠れていると rAF が止まり、canvas が古い絵のままになる。確認用に手で描く
   draw: () => renderer.render(scene, camera),
-  world, renderer, degrade, quality: () => qLevel, setFly, railPaths, railAt,
+  world, renderer, quality: () => quality.level(), qualityCtl: quality, setFly, railPaths, railAt,
   council, councilPosts, showCouncil, buses, trains, bstore, sigPhase, signals,
   rmap, bmap, hashInsert, hashRemove, distToBuilding,
   // タイル関係(検証用)

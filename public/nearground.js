@@ -8,6 +8,7 @@
 // 中央線・車線境界、横断歩道。敷地や緑は元の地面テクスチャのまま。
 // 画素ループは使わず canvas のベクタ描画だけなので、描き直しは数十 ms で済む。
 import * as THREE from './lib/three.module.js';
+import { WET_U, WET_PARS, WET_ALBEDO, WET_SHEEN } from './wet.js';
 
 /** 地形マテリアルが共有する uniform。uNearBox = (minx, minz, size, on) */
 export const NEAR_U = {
@@ -22,13 +23,15 @@ const MARK = 'diffuseColor.rgb *= texture2D(detailMap';
 export function patchNearGround(sh) {
   sh.uniforms.uNear = NEAR_U.uNear;
   sh.uniforms.uNearBox = NEAR_U.uNearBox;
+  sh.uniforms.uWet = WET_U.uWet;   // 雨のぬれ具合(wet.js)
+  sh.uniforms.uPud = WET_U.uPud;
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec2 vNearW;')
     .replace('#include <worldpos_vertex>',
       '#include <worldpos_vertex>\nvNearW = (modelMatrix * vec4(transformed, 1.0)).xz;');
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>',
-      '#include <common>\nuniform sampler2D uNear;\nuniform vec4 uNearBox;\nvarying vec2 vNearW;')
+      '#include <common>\nuniform sampler2D uNear;\nuniform vec4 uNearBox;\nvarying vec2 vNearW;' + WET_PARS)
     .replace(MARK, `
       if (uNearBox.w > 0.5) {
         vec2 nuv = (vNearW - uNearBox.xy) / uNearBox.z;
@@ -40,7 +43,10 @@ export function patchNearGround(sh) {
           diffuseColor.rgb = mix(diffuseColor.rgb, nc.rgb, nc.a * fade);
         }
       }
-      ${MARK}`);
+      ${MARK}`)
+    // 雨: 色が決まった後に暗くし、出力の直前に空の色を足す(wet.js)
+    .replace('#include <color_fragment>', '#include <color_fragment>\n' + WET_ALBEDO)
+    .replace('#include <opaque_fragment>', WET_SHEEN + '\n#include <opaque_fragment>');
 }
 
 // ---------------------------------------------------------------- 模様

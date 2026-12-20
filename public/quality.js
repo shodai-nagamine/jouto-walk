@@ -4,6 +4,7 @@
 //   開始時の段(=最上段)より上には戻さない。戻した直後にまた下げた場合は、
 //   それ以降は戻さない(上下のバタつき防止)。毎フレームの割り当ては無し。
 import * as THREE from './lib/three.module.js';
+import { setPuddles } from './wet.js';
 
 const SLOW_MS = 22;       // この平均を超えたら「遅い」
 const SLOW_SEC = 3;       // 遅い状態がこの秒数続いたら1段下げ
@@ -45,6 +46,7 @@ export function createQuality({ renderer, sun, scene, touch, search = location.s
         for (const m of [].concat(o.material)) m.needsUpdate = true;
       });
     }
+    setPuddles(!L.half && !L.off);       // 雨の水たまりは影を間引く段から止める(路面の暗さだけ残す)
     applied = L; cur = i;
   }
 
