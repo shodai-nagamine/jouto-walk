@@ -40,8 +40,9 @@ const B = kodomo.bounds();
 const zbar = document.getElementById('zones');
 function goZone(zn) {
   const [x0, z0, x1, z1] = zn.box;
-  view.x = (x0 + x1) / 2; view.z = (z0 + z1) / 2; view.y = kodomo.groundAt(view.x, view.z) ?? 0;
-  view.dist = Math.max(45, Math.hypot(x1 - x0, z1 - z0) * 0.45);
+  view.x = (x0 + x1) / 2; view.z = zn.pens.length ? z1 - 20 : (z0 + z1) / 2;   // 柵は区画の手前寄り
+  view.y = kodomo.groundAt(view.x, view.z) ?? 0;
+  view.dist = Math.max(45, (x1 - x0) * 0.55);
 }
 for (const zn of kodomo.zones) {
   const b = document.createElement('button'); b.textContent = zn.name;
