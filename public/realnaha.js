@@ -101,7 +101,7 @@ function windowGlowTexture() {
 
 export function createRealNaha(ctx) {
   const { scene, camera, sun, hemi, skyTop, skyBot, airFog, renderer, player,
-    bldgMats, worldBounds, say, onTeleport } = ctx;
+    bldgMats, worldBounds, say, onTeleport, skyFx } = ctx;
 
   // ------------------------------------------------ 窓の灯り
   const glow = windowGlowTexture();
@@ -254,6 +254,12 @@ export function createRealNaha(ctx) {
     const la = altDeg < -4 ? 0.9 : Math.max(alt, 0.12);
     dir.set(Math.sin(az) * Math.cos(la), Math.sin(la), -Math.cos(az) * Math.cos(la));
     ctx.sunDir.copy(dir);
+    // 空ドームへ: 太陽の見え(地平線下で消える)・夕焼けの強さ・雲量
+    if (skyFx) {
+      skyFx.sunVis.value = THREE.MathUtils.smoothstep(altDeg, -3, 3);
+      skyFx.warm.value = 1 - THREE.MathUtils.smoothstep(altDeg, 4, 22);
+      skyFx.cloud.value = wx.cloud;
+    }
 
     // 霧
     const fogK = Math.max(wx.fog, wx.rain * 0.5);
