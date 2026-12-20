@@ -3,9 +3,10 @@
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 // 右下の「歩く」で歩くモード(place_walk.js)。?walk を付けると歩くモードで始まる。
 import * as THREE from './lib/three.module.js';
-import { createPlace, PLACES } from './place_voxel.js?v=6';
+import { createPlace, PLACES } from './place_voxel.js?v=7';
 import { createPeople } from './place_people.js?v=4';
 import { createWalker } from './place_walk.js?v=5';
+import { createSea, createSky } from './place_sea.js?v=5';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -17,7 +18,8 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbcd9ea);
 scene.fog = new THREE.Fog(0xbcd9ea, 260, 900);
-scene.add(new THREE.HemisphereLight(0xf4f8ff, 0x7b6a4c, 1.5));
+const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x7b6a4c, 1.5);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -40,6 +42,20 @@ document.title = P.title;
 document.querySelector('#hud h1').textContent = P.title;
 const msg = document.getElementById('msg');
 await place.load((t) => { msg.textContent = t; });
+// 海のある場所: 空と水面をシェーダーで描き、光を海辺の昼に合わせる(place_sea.js)
+let sea = null, sky = null;
+if (P.sea && place.seaGrid()) {
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  const skyHor = new THREE.Color(0xa9cde6);
+  sky = createSky({ scene, sunDir: new THREE.Vector3(-120, 260, 90).normalize(),
+    skyTop: new THREE.Color(0x1b5fc8), skyHor, sunCol: new THREE.Color(3.2, 2.8, 2.2) });
+  scene.background = null;
+  scene.fog.color.copy(skyHor);
+  hemi.color.setHex(0xcfe6ff); hemi.groundColor.setHex(0xcdbb92); hemi.intensity = 1.5;
+  sun.color.setHex(0xfff0d8); sun.intensity = 2.6;
+  sea = createSea({ scene, grid: place.seaGrid(), sky });
+}
 const B = place.bounds();
 msg.textContent = '人を歩かせています…';
 const nScene = scene.children.length;
@@ -141,6 +157,7 @@ renderer.setAnimationLoop((now) => {
   sun.target.position.set(view.x, view.y, view.z);
   sun.position.set(view.x - 120, view.y + 260, view.z + 90);
   people.step(dt);
+  if (sea) { sea.update(now / 1000); sky.update(camera); }
   if (toastT > 0 && (toastT -= dt) <= 0) toast.style.opacity = 0;
   renderer.render(scene, camera);
 });

@@ -368,7 +368,27 @@ export function createPlace(ctx) {
       if (demAt(x0 + (i + 0.5) * VC, z0 + (k + 0.5) * VC) < 0.3) { cls[c] = 4; waterY[c] = 0.4; }
     }
     for (let c = 0; c < nx * nz; c++) if (cls[c] === 4) top[c] = Math.floor(waterY[c] / VH) * VH - VH;
-    vg = { x0, z0, nx, nz, top, cls, mask };
+    // 海: 岸からの距離(m)を測り、海底を沖ほど深くする。水面は place_sea.js のシェーダーで描く
+    let shore = null;
+    if (P.sea) {
+      shore = new Float32Array(nx * nz).fill(1e9);
+      const q = new Int32Array(nx * nz); let qh = 0, qt = 0;
+      for (let c = 0; c < nx * nz; c++) if (cls[c] !== 4) { shore[c] = 0; q[qt++] = c; }
+      while (qh < qt) {
+        const c = q[qh++], i = c % nx, k = (c - i) / nx, d = shore[c] + VC;
+        for (const [di, dk] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ii = i + di, kk = k + dk;
+          if (ii < 0 || kk < 0 || ii >= nx || kk >= nz) continue;
+          const n = kk * nx + ii;
+          if (shore[n] > d) { shore[n] = d; q[qt++] = n; }
+        }
+      }
+      for (let c = 0; c < nx * nz; c++) if (cls[c] === 4) {
+        const depth = Math.min(6, 0.5 + shore[c] * 0.035 + hash3(c % nx, 7, (c / nx) | 0) * 0.4);
+        top[c] = -VH - Math.floor(depth / VH) * VH;
+      }
+    }
+    vg = { x0, z0, nx, nz, top, cls, mask, shore };
   }
 
   /** 首里城の御庭(奉神門と正殿の間)を赤白の縞にして平らにする */
@@ -405,6 +425,7 @@ export function createPlace(ctx) {
           void u;
         } else if (cls[c] === 6) tc.setHex((i + k) % 2 ? 0xb9b5ab : 0xa7a399);   // 歩道(写真では灰色の舗装)
         else if (cls[c] === 11) tc.setHex(hash3(i, k, 11) < 0.5 ? 0xd8cdb4 : (hash3(i, k, 12) < 0.5 ? 0xcabd9f : 0xe2d8c2));
+        else if (cls[c] === 4 && vg.shore) tc.setHex(0xe3d6ae).lerp(side.setHex(0x3f6f72), Math.min(1, vg.shore[c] / 160));   // 海底: 浅い所は白砂、沖は藻の色
         else tc.setHex(CLS_RGB[cls[c]]);
         M.quad([xa, h, zb], [xb, h, zb], [xb, h, za], [xa, h, za], [0, 1, 0], tc.r * j, tc.g * j, tc.b * j);
         for (const [dx, dz, n, f] of SIDES) {
@@ -1029,6 +1050,8 @@ export function createPlace(ctx) {
       const i = Math.floor((x - vg.x0) / VC), k = Math.floor((z - vg.z0) / VC);
       return i >= 0 && k >= 0 && i < vg.nx && k < vg.nz && vg.cls[k * vg.nx + i] === 4;
     },
+    /** 海の格子(place_sea.js 用): 岸からの距離 shore[m] と cls */
+    seaGrid: () => (vg && vg.shore ? { x0: vg.x0, z0: vg.z0, nx: vg.nx, nz: vg.nz, VC, cls: vg.cls, shore: vg.shore, mask: vg.mask } : null),
     walkLines: () => walk,
     parkRings: () => parkRings,
     plaza: () => plaza,
