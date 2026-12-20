@@ -2,8 +2,8 @@
 // place-voxel.html?place=shuri / ?place=kokusai。作りは kodomo_voxel.js と同じ。
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 import * as THREE from './lib/three.module.js';
-import { createPlace, PLACES } from './place_voxel.js?v=2';
-import { createPeople } from './place_people.js?v=2';
+import { createPlace, PLACES } from './place_voxel.js?v=3';
+import { createPeople } from './place_people.js?v=3';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
