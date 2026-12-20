@@ -9,6 +9,7 @@
 // docs/kodomo_plan.png の上で決めた位置を、world 座標に直して ZONES に書いてある。
 import * as THREE from './lib/three.module.js';
 import { makeAnimalMesh, signLabel, stepAnimal } from './zoo.js';
+import { VoxelBuilder, voxelMat, voxelizeAnimal, voxelTree, hash3 } from './voxel.js';
 
 // ゾーン(world 座標の矩形 x0,z0,x1,z1)。pens = 柵の中の動物
 const ZONES = [
@@ -53,6 +54,9 @@ const SPECIES = {
 
 export function createKodomo(ctx) {
   const { scene, addSolid, say, getPlayer, maxAniso } = ctx;
+  // voxel: true なら、地形・木・建物・柵・動物を細かい箱で組む(kodomo-voxel.html 用)
+  const VOX = !!ctx.voxel;
+  const VC = 2, VH = 0.5;        // 地形の箱: 横 2m・高さ 0.5m 刻み
   let D = null;                 // kodomo.json
   let T = null;                 // { x0, z0, cell, nx, nz, h:Float32Array }
   let B = null;                 // 範囲 { minx, maxx, minz, maxz }
@@ -65,6 +69,14 @@ export function createKodomo(ctx) {
 
   // ------------------------------------------------ 地形
   function rawGround(x, z) {
+    if (VOX && vgrid) {
+      const i = Math.floor((x - vgrid.x0) / VC), k = Math.floor((z - vgrid.z0) / VC);
+      if (i >= 0 && k >= 0 && i < vgrid.nx && k < vgrid.nz) return vgrid.top[k * vgrid.nx + i];
+    }
+    return smoothGround(x, z);
+  }
+  let vgrid = null;              // 箱の地形の上面(VOX のとき)
+  function smoothGround(x, z) {
     const fx = Math.min(T.nx - 1.001, Math.max(0, (x - T.x0) / T.cell));
     const fz = Math.min(T.nz - 1.001, Math.max(0, (z - T.z0) / T.cell));
     const ix = Math.floor(fx), iz = Math.floor(fz), u = fx - ix, v = fz - iz;
@@ -171,6 +183,167 @@ export function createKodomo(ctx) {
     group.add(m);
   }
 
+  // ------------------------------------------------ 箱の地形(地面の絵の色を 2m 角の柱に写す)
+  function buildVoxelTerrain(pond) {
+    const S = 2, cg = mapCanvas.getContext('2d');
+    const img = cg.getImageData(0, 0, mapCanvas.width, mapCanvas.height).data, W = mapCanvas.width;
+    const x0 = B.minx, z0 = B.minz;
+    const nx = Math.floor((B.maxx - x0) / VC), nz = Math.floor((B.maxz - z0) / VC);
+    const top = new Float32Array(nx * nz), rgb = new Uint32Array(nx * nz);
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      const x = x0 + (i + 0.5) * VC, z = z0 + (k + 0.5) * VC;
+      let h = Math.round(smoothGround(x, z) / VH) * VH;
+      const q = ((x - pond.cx) / (pond.rx * 1.08)) ** 2 + ((z - pond.cz) / (pond.rz * 1.08)) ** 2;
+      const px = Math.min(W - 1, Math.round((x - T.x0) * S)), pz = Math.min(mapCanvas.height - 1, Math.round((z - T.z0) * S));
+      const o = (pz * W + px) * 4;
+      let c = (img[o] << 16) | (img[o + 1] << 8) | img[o + 2];
+      if (q < 1) { h = Math.floor(pond.level / VH) * VH; c = 0x4e8aa0; }
+      top[k * nx + i] = h; rgb[k * nx + i] = c;
+    }
+    vgrid = { x0, z0, nx, nz, top };
+    // 64m ごとの塊に分けて、見えない塊は描かない
+    const CH = 32, side = new THREE.Color(), tc = new THREE.Color();
+    for (let ck = 0; ck < nz; ck += CH) for (let ci = 0; ci < nx; ci += CH) {
+      const pos = [], nor = [], col = [], idx = [];
+      const quad = (a, b, c, d, n, r, g, bl) => {
+        const base = pos.length / 3;
+        pos.push(...a, ...b, ...c, ...d);
+        for (let t = 0; t < 4; t++) { nor.push(...n); col.push(r, g, bl); }
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      };
+      for (let k = ck; k < Math.min(nz, ck + CH); k++) for (let i = ci; i < Math.min(nx, ci + CH); i++) {
+        const h = top[k * nx + i], xa = x0 + i * VC, xb = xa + VC, za = z0 + k * VC, zb = za + VC;
+        const j = 1 + (hash3(i, k, 3) - 0.5) * 0.12;
+        tc.setHex(rgb[k * nx + i]);
+        quad([xa, h, zb], [xb, h, zb], [xb, h, za], [xa, h, za], [0, 1, 0], tc.r * j, tc.g * j, tc.b * j);
+        // 側面: 上の 0.5m は表面の色、その下は土の色
+        const nb = [[1, 0, [1, 0, 0]], [-1, 0, [-1, 0, 0]], [0, 1, [0, 0, 1]], [0, -1, [0, 0, -1]]];
+        for (const [dx, dz, n] of nb) {
+          const ii = i + dx, kk = k + dz;
+          const hn = ii < 0 || kk < 0 || ii >= nx || kk >= nz ? h - 3 : top[kk * nx + ii];
+          if (hn >= h) continue;
+          const f = dx ? 0.82 : 0.7;
+          for (let y = h; y > hn + 1e-3; y -= VH) {
+            const y1 = Math.max(hn, y - VH);
+            if (y === h) side.copy(tc).multiplyScalar(f * j); else side.setHex(0x8a6a48).multiplyScalar(f * (0.9 + hash3(i, Math.round(y * 2), k) * 0.2));
+            let a, b, c, d;
+            if (dx === 1) { a = [xb, y1, zb]; b = [xb, y1, za]; c = [xb, y, za]; d = [xb, y, zb]; }
+            else if (dx === -1) { a = [xa, y1, za]; b = [xa, y1, zb]; c = [xa, y, zb]; d = [xa, y, za]; }
+            else if (dz === 1) { a = [xa, y1, zb]; b = [xb, y1, zb]; c = [xb, y, zb]; d = [xa, y, zb]; }
+            else { a = [xb, y1, za]; b = [xa, y1, za]; c = [xa, y, za]; d = [xb, y, za]; }
+            quad(a, b, c, d, n, side.r, side.g, side.b);
+          }
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      geo.setIndex(new THREE.Uint32BufferAttribute(idx, 1));
+      geo.computeBoundingSphere();
+      const m = new THREE.Mesh(geo, voxelMat); m.receiveShadow = true;
+      group.add(m);
+    }
+    voxelDecor(nx, nz, rgb);
+  }
+
+  /** 草むら・花・低木・小石を地面に散らす(細かさを出す) */
+  function voxelDecor(nx, nz, rgb) {
+    const s = 0.16;
+    const tuft = (seed, cols) => {
+      const b = new VoxelBuilder(s, [-s * 2, 0, -s * 2]);
+      for (let n = 0; n < 7; n++) {
+        const i = Math.floor(hash3(seed, n, 1) * 5), k = Math.floor(hash3(seed, n, 2) * 5);
+        const h = 1 + Math.floor(hash3(seed, n, 3) * 3);
+        for (let j = 0; j < h; j++) b.set(i, j, k, cols[Math.min(cols.length - 1, j)]);
+      }
+      return b.build(0.1);
+    };
+    const bush = (seed) => {
+      const b = new VoxelBuilder(0.25, [-0.5, 0, -0.5]);
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) {
+        if (Math.hypot(i - 1.5, j - 0.8, k - 1.5) > 1.9 - hash3(i + seed, j, k) * 0.6) continue;
+        b.set(i, j, k, j > 1 ? 0x4f8a3a : 0x3f7330);
+      }
+      return b.build(0.12);
+    };
+    const T_ = [
+      { geo: tuft(1, [0x5f8f3c, 0x76a848, 0x8fbf55]), test: 'green', n: 9000 },
+      { geo: tuft(2, [0x5f8f3c, 0xf3eedc, 0xf3eedc]), test: 'green', n: 1500 },   // 白い花
+      { geo: tuft(3, [0x5f8f3c, 0xe8c53a, 0xe8c53a]), test: 'green', n: 1500 },   // 黄色い花
+      { geo: tuft(4, [0x5f8f3c, 0xd9667a, 0xd9667a]), test: 'green', n: 900 },    // 赤い花
+      { geo: bush(5), test: 'green', n: 900 },
+      { geo: tuft(6, [0x9b8f78, 0xb0a58c]), test: 'dirt', n: 1200 },              // 小石・枯れ草
+    ];
+    const zring = D.zoo.rings[0];
+    const zb = { minx: Math.min(...zring.map((p) => p[0])), maxx: Math.max(...zring.map((p) => p[0])),
+      minz: Math.min(...zring.map((p) => p[1])), maxz: Math.max(...zring.map((p) => p[1])) };
+    const isGreen = (c) => ((c >> 8) & 255) > ((c >> 16) & 255) + 12;
+    const isDirt = (c) => !isGreen(c) && ((c >> 16) & 255) > 160 && (c & 255) < 150;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    for (const t of T_) {
+      const im = new THREE.InstancedMesh(t.geo, voxelMat, t.n);
+      let c = 0;
+      for (let tries = 0; tries < t.n * 8 && c < t.n; tries++) {
+        // 8 割は園の中(見る所)に寄せる
+        let i, k;
+        if (Math.random() < 0.8) {
+          const x = zb.minx + Math.random() * (zb.maxx - zb.minx), z = zb.minz + Math.random() * (zb.maxz - zb.minz);
+          if (!inPoly(zring, x, z)) continue;
+          i = Math.floor((x - vgrid.x0) / VC); k = Math.floor((z - vgrid.z0) / VC);
+          if (i < 0 || k < 0 || i >= nx || k >= nz) continue;
+        } else { i = Math.floor(Math.random() * nx); k = Math.floor(Math.random() * nz); }
+        const col = rgb[k * nx + i];
+        const ok = t.test === 'green' ? isGreen(col) || (isDirt(col) && Math.random() < 0.35) : isDirt(col);
+        if (!ok) continue;
+        const x = vgrid.x0 + (i + 0.1 + Math.random() * 0.8) * VC, z = vgrid.z0 + (k + 0.1 + Math.random() * 0.8) * VC;
+        q.setFromAxisAngle(Y, Math.floor(Math.random() * 4) * Math.PI / 2);
+        m4.compose(new THREE.Vector3(x, vgrid.top[k * nx + i], z), q, one);
+        im.setMatrixAt(c++, m4);
+      }
+      im.count = c; group.add(im);
+    }
+    pathProps(zring);
+  }
+
+  /** 園路わきの街灯とベンチ(園の中だけ、12m おき) */
+  function pathProps(zring) {
+    const lamp = new VoxelBuilder(0.15, [-0.15, 0, -0.15]);
+    for (let j = 0; j < 22; j++) lamp.set(0, j, 0, 0x3a3f44), lamp.set(1, j, 0, 0x3a3f44), lamp.set(0, j, 1, 0x3a3f44), lamp.set(1, j, 1, 0x3a3f44);
+    for (let i = -1; i <= 2; i++) for (let k = -1; k <= 2; k++) { lamp.set(i, 22, k, 0x2c3034); lamp.set(i, 23, k, 0xfff0b8); lamp.set(i, 24, k, 0x2c3034); }
+    const bench = new VoxelBuilder(0.15, [-0.75, 0, -0.3]);
+    for (let i = 0; i < 10; i++) {
+      for (let k = 0; k < 3; k++) bench.set(i, 3, k, 0x9a6a3e);
+      for (let j = 4; j < 7; j++) bench.set(i, j, 3, 0x9a6a3e);
+      if (i === 1 || i === 8) for (let j = 0; j < 3; j++) bench.set(i, j, 1, 0x3a3f44);
+    }
+    const lg = lamp.build(0.03), bg = bench.build(0.08);
+    const spots = [];
+    for (const p of D.paths) {
+      if (!['footway', 'pedestrian', 'service'].includes(p.kind)) continue;
+      let acc = 6;
+      for (let n = 1; n < p.pts.length; n++) {
+        const [ax, az] = p.pts[n - 1], [bx, bz] = p.pts[n], L = Math.hypot(bx - ax, bz - az);
+        for (; acc < L; acc += 12) {
+          const t = acc / L, nxv = -(bz - az) / L, nzv = (bx - ax) / L, side = spots.length % 2 ? 1 : -1;
+          const x = ax + (bx - ax) * t + nxv * 2.2 * side, z = az + (bz - az) * t + nzv * 2.2 * side;
+          if (inPoly(zring, x, z)) spots.push([x, z, Math.atan2(nxv * side, nzv * side), spots.length % 3 === 0]);
+        }
+        acc -= L;
+      }
+    }
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    for (const [geo, want] of [[lg, false], [bg, true]]) {
+      const mine = spots.filter((p) => p[3] === want);
+      const im = new THREE.InstancedMesh(geo, voxelMat, mine.length);
+      mine.forEach(([x, z, yaw], i) => {
+        q.setFromAxisAngle(Y, Math.round(yaw / (Math.PI / 2)) * Math.PI / 2);
+        m4.compose(new THREE.Vector3(x, rawGround(x, z), z), q, one); im.setMatrixAt(i, m4);
+      });
+      im.castShadow = true; group.add(im);
+    }
+  }
+
   // ------------------------------------------------ 木(林の中と園の縁)
   function inPoly(pts, x, z) {
     let inside = false;
@@ -207,6 +380,22 @@ export function createKodomo(ctx) {
       if (nearPath(x, z, 4)) continue;
       spots.push([x, z, 0.7 + Math.random() * 0.8]);
     }
+    if (VOX) {
+      // 箱の木を 6 種作って、それぞれ InstancedMesh で並べる(向きは 90° 刻み)
+      const kinds = Array.from({ length: 6 }, (_, n) => voxelTree(n + 1));
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+      kinds.forEach((geo, n) => {
+        const mine = spots.filter((_, i) => i % kinds.length === n);
+        const im = new THREE.InstancedMesh(geo, voxelMat, mine.length);
+        mine.forEach(([x, z, s], i) => {
+          q.setFromAxisAngle(Y, Math.floor(Math.random() * 4) * Math.PI / 2);
+          m4.compose(new THREE.Vector3(x, rawGround(x, z), z), q, new THREE.Vector3(s, s, s));
+          im.setMatrixAt(i, m4);
+        });
+        im.castShadow = true; group.add(im);
+      });
+      return;
+    }
     const trunk = new THREE.CylinderGeometry(0.18, 0.26, 3, 6); trunk.translate(0, 1.5, 0);
     const crown = new THREE.IcosahedronGeometry(2.4, 0); crown.translate(0, 4.6, 0);
     const tm = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: 0x6e5038 }), spots.length);
@@ -228,6 +417,7 @@ export function createKodomo(ctx) {
     for (const b of D.buildings) {
       const pts = b.pts;
       const lo = Math.min(...pts.map(([x, z]) => rawGround(x, z)));
+      if (VOX) { voxelBuilding(pts, lo, 6, b); continue; }
       const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
       const geo = new THREE.ExtrudeGeometry(shape, { depth: 6, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2); geo.translate(0, lo, 0);
@@ -239,6 +429,74 @@ export function createKodomo(ctx) {
           Math.atan2(bx - ax, bz - az), lo + 6, 'kodomo');
       }
     }
+  }
+
+  /** 輪郭 pts を 1m の箱で積む建物(白い壁・窓の列・赤瓦の屋根) */
+  function voxelBuilding(pts, lo, hgt, b) {
+    const s = 1, xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    const vb = new VoxelBuilder(s, [0, lo, 0]);
+    const ny = Math.round(hgt / s);
+    for (let i = Math.floor(Math.min(...xs)); i <= Math.ceil(Math.max(...xs)); i++) {
+      for (let k = Math.floor(Math.min(...zs)); k <= Math.ceil(Math.max(...zs)); k++) {
+        if (!inPoly(pts, i + 0.5, k + 0.5)) continue;
+        for (let j = 0; j < ny; j++) {
+          const win = j > 0 && j < ny - 1 && j % 2 === 1 && (i + k) % 3 === 0;
+          vb.set(i, j, k, win ? 0x5d7f95 : (j === 0 ? 0xbdb6a6 : 0xf1ece0));
+        }
+        vb.set(i, ny, k, (i + k) % 2 ? 0xb6533a : 0xa8482f);   // 赤瓦
+      }
+    }
+    const m = new THREE.Mesh(vb.build(0.06), voxelMat);
+    m.castShadow = m.receiveShadow = true; group.add(m);
+    if (b) b.lo = lo;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length];
+      addSolid((ax + bx) / 2, (az + bz) / 2, 0.3, Math.hypot(bx - ax, bz - az), Math.atan2(bx - ax, bz - az), lo + hgt, 'kodomo');
+    }
+  }
+
+  /** 水場: 0.5m の箱で楕円にくぼませ、ふちに石を並べる */
+  function voxelPool(cx, cz, r) {
+    const s = 0.5, vb = new VoxelBuilder(s), R = Math.ceil(r / s) + 1;
+    const y0 = rawGround(cx, cz);
+    for (let i = -R; i <= R; i++) for (let k = -R; k <= R; k++) {
+      const q = Math.hypot(i / (r / s), k / (r * 0.75 / s));
+      const wob = (hash3(i, 5, k) - 0.5) * 0.12;
+      if (q < 1 + wob) vb.set(i, 0, k, hash3(i, 1, k) < 0.1 ? 0x6fa6b8 : 0x4e8aa0);
+      else if (q < 1.18 + wob) { vb.set(i, 0, k, 0x9c968a); if (hash3(i, 2, k) < 0.35) vb.set(i, 1, k, 0xb0aa9c); }
+    }
+    const m = new THREE.Mesh(vb.build(0.06), voxelMat);
+    m.position.set(cx, y0 - s * 0.9, cz); m.receiveShadow = true; group.add(m);
+  }
+
+  /** 放飼場の中: 木陰の木・倒木・岩を少し */
+  let penTrees = null;
+  function penDecor(x0, z0, x1, z1, k, pool) {
+    penTrees ??= [voxelTree(11), voxelTree(12), voxelTree(13)];
+    for (let n = 0; n < 2; n++) {
+      const x = x0 + 2 + hash3(k, n, x0 | 0) * (x1 - x0 - 4), z = z0 + 2 + hash3(n, k, z0 | 0) * (z1 - z0 - 4) * 0.4;
+      const t = new THREE.Mesh(penTrees[(k + n) % 3], voxelMat);
+      t.position.set(x, rawGround(x, z), z); t.castShadow = true; group.add(t);
+    }
+    if (pool) return;   // 水場の柵は木だけ
+    // 倒木
+    const lx = x0 + (x1 - x0) * 0.3, lz = z0 + (z1 - z0) * 0.6;
+    const lb = new VoxelBuilder(0.2);
+    for (let i = 0; i < 16; i++) for (const [j, kk] of [[0, 0], [1, 0], [0, 1], [1, 1]]) lb.set(i, j, kk, i === 0 || i === 15 ? 0xb89a70 : 0x6e5038);
+    const log = new THREE.Mesh(lb.build(0.1), voxelMat);
+    log.position.set(lx, rawGround(lx, lz), lz); log.rotation.y = hash3(k, 9, 9) * 3; log.castShadow = true; group.add(log);
+    voxelRock(x1 - 3, z1 - 3, 1.0);
+  }
+
+  /** 岩(箱の塊) */
+  function voxelRock(x, z, r) {
+    const s = 0.25, vb = new VoxelBuilder(s), R = Math.ceil(r / s);
+    for (let i = -R; i <= R; i++) for (let j = 0; j <= R; j++) for (let k = -R; k <= R; k++) {
+      if (Math.hypot(i, j * 1.6, k * 1.3) * s > r - hash3(i, j, k) * s * 1.5) continue;
+      vb.set(i, j, k, j > R * 0.5 ? 0xaaa496 : 0x8f897d);
+    }
+    const m = new THREE.Mesh(vb.build(0.1), voxelMat);
+    m.position.set(x, rawGround(x, z), z); m.castShadow = true; group.add(m);
   }
 
   // ------------------------------------------------ 展示場
@@ -279,18 +537,28 @@ export function createKodomo(ctx) {
     // 柵: ゾーンを横に n 等分(外周 5m は園路と植え込みに残す)
     const W = (x1 - x0 - 10), gap = 3, pw = (W - gap * (n - 1)) / n;
     zn.pens.forEach((pen, k) => {
-      const px0 = x0 + 5 + k * (pw + gap), px1 = px0 + pw, pz0 = z0 + 5, pz1 = z1 - 7;
+      let px0 = x0 + 5 + k * (pw + gap), px1 = px0 + pw, pz0 = z0 + 5, pz1 = z1 - 7;
+      if (VOX) {
+        // 箱庭では動物が点にならないよう、柵を区画の手前寄りに小さく張る
+        const cxp = (px0 + px1) / 2, half = Math.min(pw / 2, 16), d = Math.min(pz1 - pz0, 26);
+        px0 = cxp - half; px1 = cxp + half; pz0 = pz1 - d;
+      }
       fence(px0, pz0, px1, pz0); fence(px1, pz0, px1, pz1); fence(px1, pz1, px0, pz1); fence(px0, pz1, px0, pz0);
       // 岩と、水場(カバ・ワニ・カワウソ)
       const rx = px0 + pw * 0.75, rz = pz0 + 3;
-      const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1.6, 0), rock);
-      r.position.set(rx, rawGround(rx, rz) + 0.6, rz); r.scale.set(1.4, 0.8, 1); group.add(r);
+      if (VOX) voxelRock(rx, rz, 1.8);
+      else {
+        const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1.6, 0), rock);
+        r.position.set(rx, rawGround(rx, rz) + 0.6, rz); r.scale.set(1.4, 0.8, 1); group.add(r);
+      }
       if (pen.pool) {
         const wx = (px0 + px1) / 2, wz = (pz0 + pz1) / 2 + 2;
         const wr = Math.min(pw, pz1 - pz0) * 0.28;
         const w = new THREE.Mesh(new THREE.CircleGeometry(wr, 20), waterMat);
-        w.rotation.x = -Math.PI / 2; w.position.set(wx, rawGround(wx, wz) + 0.08, wz); group.add(w);
+        if (VOX) voxelPool(wx, wz, wr);
+        else { w.rotation.x = -Math.PI / 2; w.position.set(wx, rawGround(wx, wz) + 0.08, wz); group.add(w); }
       }
+      if (VOX) penDecor(px0, pz0, px1, pz1, k, pen.pool);
       // 柵の看板(手前)
       const names = pen.animals.map(([k]) => SPECIES[k][0].replace(/（.*）/, '')).join('・');
       const lab = signLabel(names, Math.min(pw * 0.9, 1.0 + names.length * 0.55), 0.8);
@@ -299,7 +567,7 @@ export function createKodomo(ctx) {
       for (const [kind, cnt] of pen.animals) {
         const [name, note, spd, gait] = SPECIES[kind];
         for (let i = 0; i < cnt; i++) {
-          const g = makeAnimalMesh(kind);
+          const g = VOX ? voxelAnimal(kind) : makeAnimalMesh(kind);
           g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
           const a = {
             g, P: { kind, name, note, spd, gait }, parts: g.userData.parts ?? {},
@@ -316,14 +584,34 @@ export function createKodomo(ctx) {
     });
   }
 
+  // 種ごとに 1 度だけ箱にして、あとは複製する(ジオメトリは共有)
+  const voxCache = new Map();
+  function voxelAnimal(kind) {
+    if (!voxCache.has(kind)) {
+      const t = voxelizeAnimal(makeAnimalMesh(kind));
+      const names = new Map(Object.entries(t.userData.parts ?? {}).filter(([, v]) => v).map(([k, v]) => [v, k]));
+      t.traverse((o) => { if (names.has(o)) o.userData.partName = names.get(o); });
+      voxCache.set(kind, t);
+    }
+    const g = voxCache.get(kind).clone();
+    const parts = {};
+    g.traverse((o) => { if (o.userData.partName) parts[o.userData.partName] = o; });
+    for (const k of ['legFL', 'legFR', 'legBL', 'legBR', 'head', 'tail', 'legL', 'legR']) parts[k] ??= null;
+    g.userData.parts = parts;
+    return g;
+  }
+
   function buildGate() {
     const zn = ZONES[0];
     const [x0, z0, x1, z1] = zn.box;
     // ワンダーミュージアム(OSM に無いので箱で)
     const mx = x0 + 30, mz = z0 + 30, my = rawGround(mx, mz);
-    const mus = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 22), new THREE.MeshLambertMaterial({ color: 0xf1ece0 }));
-    mus.position.set(mx, my + 4.5, mz); mus.castShadow = true; group.add(mus);
-    addSolid(mx, mz, 34, 22, 0, my + 10, 'kodomo');
+    if (VOX) voxelBuilding([[mx - 17, mz - 11], [mx + 17, mz - 11], [mx + 17, mz + 11], [mx - 17, mz + 11]], my - 0.5, 10);
+    else {
+      const mus = new THREE.Mesh(new THREE.BoxGeometry(34, 10, 22), new THREE.MeshLambertMaterial({ color: 0xf1ece0 }));
+      mus.position.set(mx, my + 4.5, mz); mus.castShadow = true; group.add(mus);
+      addSolid(mx, mz, 34, 22, 0, my + 10, 'kodomo');
+    }
     const ms = signLabel('ワンダーミュージアム', 9, 1.3); ms.position.set(mx, my + 11.5, mz + 11.5); group.add(ms);
     // 入口のアーチ
     const gx = (x0 + x1) / 2 + 20, gz = z1 - 6, gy = rawGround(gx, gz);
@@ -348,7 +636,8 @@ export function createKodomo(ctx) {
       const [px0, pz0, px1, pz1] = ZONES[2].box;
       const pond = { cx: (px0 + px1) / 2, cz: (pz0 + pz1) / 2, rx: (px1 - px0) * 0.3, rz: (pz1 - pz0) * 0.28 };
       pond.level = digPond(pond.cx, pond.cz, pond.rx, pond.rz);
-      buildTerrain(groundTexture(pond));
+      const tex = groundTexture(pond);
+      if (VOX) buildVoxelTerrain(pond); else buildTerrain(tex);
       const w = new THREE.Mesh(new THREE.CircleGeometry(1, 40), waterMat);
       w.rotation.x = -Math.PI / 2; w.scale.set(pond.rx * 1.08, pond.rz * 1.08, 1);
       w.position.set(pond.cx, pond.level, pond.cz); group.add(w);
@@ -363,10 +652,10 @@ export function createKodomo(ctx) {
     return loading;
   }
 
-  function step(dt, now) {
+  function step(dt, now, always = false) {
     if (!T || !animals.length) return;
     const player = getPlayer();
-    if (!contains(player.x, player.z)) return;
+    if (!always && !contains(player.x, player.z)) return;
     for (const a of animals) {
       const pd = stepAnimal(a, dt, now, player, rawGround);
       if (pd < 5 && !met.has(a.P.kind)) {
@@ -378,7 +667,7 @@ export function createKodomo(ctx) {
   }
 
   return {
-    load, groundAt, contains, step,
+    load, groundAt, contains, step, group, zones: ZONES, animals: () => animals,
     bounds: () => B,
     mapImage: () => mapCanvas,
     entrance: () => ZONES[0].gate ?? null,
