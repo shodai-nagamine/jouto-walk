@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>竜とたまごの森</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1f4a; font-family: system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 8px; top: 8px; background: #1b1433c0; border-radius: 10px; padding: 6px 10px; color: #fff3d6; pointer-events: none; }
+  #hud .row { font-size: 16px; letter-spacing: 1px; }
+  #hud p { font-size: 12px; margin: 2px 0 0; opacity: .85; max-width: 60vw; }
+  #compass { position: fixed; right: 14px; top: 48px; width: 44px; height: 44px; border-radius: 50%; background: #1b1433c0; color: #ffd75a;
+    display: flex; align-items: center; justify-content: center; font-size: 22px; pointer-events: none; }
+  #compass span { display: block; transition: transform .1s; }
+  #dist { position: fixed; right: 6px; top: 95px; width: 64px; text-align: center; font-size: 11px; color: #fff3d6; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  #toast { position: fixed; left: 50%; top: 120px; transform: translateX(-50%); max-width: 86vw; background: #fff6e0f0; color: #3a2450; border-radius: 10px;
+    padding: 8px 12px; font-size: 14px; box-shadow: 0 2px 8px #0005; opacity: 0; transition: opacity .4s; pointer-events: none; text-align: center; }
+  #back { position: fixed; right: 10px; top: 10px; background: #1b1433c0; border-radius: 14px; padding: 6px 10px; font-size: 12px; color: #fff3d6; text-decoration: none; }
+  .btn { position: fixed; border: 0; border-radius: 50%; color: #fff; font-weight: bold; box-shadow: 0 2px 6px #0005; touch-action: none; display: none; }
+  #jump { right: 16px; bottom: 40px; width: 78px; height: 78px; background: #2f8fd8; font-size: 14px; }
+  #up { right: 16px; bottom: 120px; width: 66px; height: 66px; background: #4aa86a; font-size: 13px; }
+  #down { right: 16px; bottom: 40px; width: 66px; height: 66px; background: #a8784a; font-size: 13px; }
+  #boost { right: 92px; bottom: 40px; width: 66px; height: 66px; background: #d8503a; font-size: 13px; }
+  #ride { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); border: 0; border-radius: 22px; padding: 12px 22px; background: #ffb43a; color: #3a2450;
+    font-size: 17px; font-weight: bold; box-shadow: 0 2px 10px #0006; display: none; }
+  #pad { display: none; position: fixed; left: 24px; bottom: 40px; width: 110px; height: 110px; border-radius: 50%; background: #fff3; border: 2px solid #fff8; pointer-events: none; }
+  #knob { position: absolute; left: 33px; top: 33px; width: 44px; height: 44px; border-radius: 50%; background: #fffc; box-shadow: 0 1px 4px #0003; }
+  #flash { position: fixed; inset: 0; background: #ff5030; opacity: 0; pointer-events: none; transition: opacity .3s; }
+  #title { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(#3a2a6ae0, #120c24f0); color: #fff3d6; padding: 20px; }
+  #title h1 { font-size: 34px; margin: 0 0 10px; color: #ffd75a; text-shadow: 0 2px 10px #ff9a3a; }
+  #title p { font-size: 14px; line-height: 1.7; max-width: 420px; margin: 0 0 18px; }
+  #title button { border: 0; border-radius: 24px; padding: 12px 34px; font-size: 18px; font-weight: bold; background: #ffb43a; color: #3a2450; }
+  #title small { margin-top: 14px; opacity: .7; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="hud"><div class="row" id="stat">❤️❤️❤️　🥚 0/6</div><p id="msg">読み込み中…</p></div>
+<div id="compass"><span id="arrow">▲</span></div><div id="dist"></div>
+<a id="back" href="./">城東小あるきへ</a>
+<div id="toast"></div>
+<div id="flash"></div>
+<button id="jump" class="btn">ジャンプ</button>
+<button id="up" class="btn">上へ</button>
+<button id="down" class="btn">下へ</button>
+<button id="boost" class="btn">ダッシュ</button>
+<button id="ride">🐉 ドラゴンに乗る</button>
+<div id="pad"><div id="knob"></div></div>
+<div id="title">
+  <h1>竜とたまごの森</h1>
+  <p>こどもの国の森に、光る竜のたまごが 6 つ散らばってしまった。<br>
+  空には、たまごをねらう闇の竜「ヤミドラ」。<br>
+  赤い輪が出たら火の玉が落ちてくるよ、よけて！<br>
+  たまごを全部見つけて、入口の神殿へ持ち帰ろう。</p>
+  <button id="start" disabled>読み込み中…</button>
+  <small>左下スティック(WASD)で歩く・画面ドラッグで見回す</small>
+</div>
+<script type="module" src="./fantasy.js?v=1"></script>
+</body>
+</html>
