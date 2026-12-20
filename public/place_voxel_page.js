@@ -2,10 +2,12 @@
 // place-voxel.html?place=shuri / ?place=kokusai。作りは kodomo_voxel.js と同じ。
 // ドラッグ=回す、2 本指/右ドラッグ=動かす、ピンチ/ホイール=寄る。下のボタンで名所へ飛ぶ。
 // 右下の「歩く」で歩くモード(place_walk.js)。?walk を付けると歩くモードで始まる。
+// 歩いて車に近づくと「乗る」で運転(place_drive.js)。?drive で運転から始まる。
 import * as THREE from './lib/three.module.js';
 import { createPlace, PLACES } from './place_voxel.js?v=7';
 import { createPeople } from './place_people.js?v=4';
-import { createWalker } from './place_walk.js?v=5';
+import { createWalker } from './place_walk.js?v=6';
+import { createDriver } from './place_drive.js?v=1';
 import { createSea, createSky } from './place_sea.js?v=5';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -66,13 +68,14 @@ if (Q.has('clean')) {
   scene.children.slice(nScene).forEach((o) => { o.visible = false; });
 }
 
-let walker = null;
+let walker = null, driver = null;
 // 名所へ飛ぶボタン
 const zbar = document.getElementById('zones');
 function goSpot(sp, talk = true) {
   view.x = sp.x; view.z = sp.z;
   view.y = place.groundAt(sp.x, sp.z);
   view.dist = sp.dist;
+  if (driver?.active) driver.exit();
   if (walker?.active) walker.teleport(sp.x, sp.z);
   if (talk) say(`${sp.name} — ${sp.note}`);
 }
@@ -94,7 +97,13 @@ msg.textContent = credit;
 // 歩くモード(右下の「歩く」。こどもの国と同じ操作)
 walker = createWalker({ scene, camera, place, canvas: renderer.domElement, view, B,
   onMode: (on) => { msg.textContent = on ? 'スティック・WASD で歩く、ジャンプ・スペースで跳ぶ' : credit; } });
-if (Q.has('walk')) walker.setWalking(true);
+// 運転(歩いて車に近づき「乗る」。place_drive.js)。?drive で車に乗った状態から始まる
+driver = createDriver({ scene, camera, place, canvas: renderer.domElement, view, B, walker,
+  onMode: (on) => { if (on) msg.textContent = 'スティック・WASD で運転、ブレーキ・スペースで止まる'; } });
+driver.park(view.x, view.z, view.yaw);
+if (Q.has('debug')) window.__driver = driver;
+if (Q.has('walk') || Q.has('drive')) walker.setWalking(true);
+if (Q.has('drive')) await driver.enter();
 
 // ------------------------------------------------ 操作
 const ptrs = new Map();
@@ -139,8 +148,12 @@ let prev = performance.now();
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
   view.x = Math.min(B.maxx, Math.max(B.minx, view.x)); view.z = Math.min(B.maxz, Math.max(B.minz, view.z));
-  if (walker.active) {
+  if (driver.active) {
+    driver.step(dt);
+    scene.fog.near = 250; scene.fog.far = 900;
+  } else if (walker.active) {
     walker.step(dt);
+    driver.watch(walker.me);
     scene.fog.near = 250; scene.fog.far = 900;
   } else {
     view.y += (place.groundAt(view.x, view.z) - view.y) * Math.min(1, dt * 4);
@@ -151,7 +164,7 @@ renderer.setAnimationLoop((now) => {
     camera.lookAt(view.x, view.y, view.z);
   }
   // 影は見ている範囲だけ
-  const r = walker.active ? 40 : Math.min(260, view.dist * 0.9 + 20);
+  const r = walker.active || driver.active ? 40 : Math.min(260, view.dist * 0.9 + 20);
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 800 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.target.position.set(view.x, view.y, view.z);

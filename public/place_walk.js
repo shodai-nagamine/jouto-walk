@@ -204,6 +204,6 @@ export function createWalker({ scene, camera, place, canvas, view, B, onMode }) 
 
   return {
     get active() { return me.active; },
-    me, step, teleport, setWalking,
+    me, step, teleport, setWalking, walkBtn,
   };
 }

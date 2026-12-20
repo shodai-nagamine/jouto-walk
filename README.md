@@ -708,5 +708,10 @@ CC BY 4.0 と互換。再配布・商用利用とも可能だが、次の3点が
 **3D描画**: [three.js](https://threejs.org/) r180（MIT）。`public/lib/` に同梱、
 ライセンスヘッダはファイル先頭に保持している。
 
+**車の運転（ボクセルの街）**: 物理エンジン [Rapier](https://rapier.rs/)
+（@dimforge/rapier3d-compat 0.21.0、Apache-2.0、`public/lib/rapier.mjs`、条文は `public/lib/rapier.LICENSE`）と
+スマホのスティック [nipplejs](https://github.com/yoannmoinet/nipplejs) 1.0.4（MIT、`public/lib/nipplejs.mjs`）を同梱。
+どちらも車に乗るときに初めて読み込む。
+
 出典: [PLATEAU サイトポリシー](https://www.mlit.go.jp/plateau/site-policy/) ／
 [PLATEAU FAQ](https://www.mlit.go.jp/plateau/faq/)
