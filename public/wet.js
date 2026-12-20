@@ -14,6 +14,9 @@ export const WET_U = {
   uPud: { value: 1 },
 };
 
+// ?wx=rain / ?wx=storm で開いたときは、最初から濡れた路面で見せる(共有・確認用)
+if (/[?&]wx=(rain|storm)\b/.test(location.search)) WET_U.uWet.value = 1;
+
 const WET_IN_SEC = 20;    // 降りだしてから濡れきるまで
 const WET_OUT_SEC = 50;   // 止んでから乾くまで(濡れるより乾くほうがゆっくり)
 
@@ -49,7 +52,7 @@ if (uWet > 0.001) {
   float wmn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
   // 彩度が低い所 = アスファルト・コンクリート・平板とみなす(草地・土は除く)
   wetRoad = 1.0 - smoothstep(0.07, 0.2, (wmx - wmn) / max(wmx, 0.04));
-  diffuseColor.rgb *= 1.0 - uWet * (0.22 + 0.2 * wetRoad);
+  diffuseColor.rgb *= 1.0 - uWet * (0.28 + 0.27 * wetRoad);
   if (uPud > 0.5 && wetRoad > 0.01) {
     float wn = wetNoise(vNearW * 0.21) * 0.65 + wetNoise(vNearW * 0.67 + 17.0) * 0.35;
     // 濡れが進むほど水たまりが広がる(乾くときは縮む)
@@ -63,7 +66,7 @@ if (uWet > 0.001) {
 export const WET_SHEEN = `
 if (uWet > 0.001) {
   float wf = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
-  float wk = uWet * wetRoad * (0.04 + 0.18 * wf) + wetPud * (0.14 + 0.4 * wf);
-  outgoingLight = mix(outgoingLight, fogColor * 0.7, min(wk, 0.6));
+  float wk = uWet * wetRoad * (0.02 + 0.07 * wf) + wetPud * (0.1 + 0.3 * wf);
+  outgoingLight = mix(outgoingLight, fogColor * 0.55, min(wk, 0.35));
 }
 `;
