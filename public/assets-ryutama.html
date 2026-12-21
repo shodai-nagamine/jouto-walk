@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>りゅうたま アセット目録</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #1b1433; color: #fff3d6; }
+  h1 { font-size: 20px; margin: 16px; } h2 { font-size: 16px; margin: 20px 16px 8px; color: #ffd75a; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; padding: 0 16px 16px; }
+  .card { background: #2a2050; border-radius: 10px; padding: 8px; font-size: 12px; }
+  .card canvas { width: 100%; aspect-ratio: 1; background: linear-gradient(#3a2f6e, #6a4fa8); border-radius: 8px; display: block; }
+  .card b { font-size: 14px; } .id { color: #ffb43a; font-weight: bold; } .st { opacity: .7; } p { margin: 4px 0 0; line-height: 1.4; }
+  a { color: #9ad8f2; }
+</style>
+</head>
+<body>
+<h1>りゅうたま アセット目録 <a href="./dragon-voxel.html" style="font-size:13px">ゲームへ</a></h1>
+<h2>キャラクター(R)</h2><div class="grid" id="chars"></div>
+<h2>場所(P)</h2><div class="grid" id="places"></div>
+<script type="module">
+import * as THREE from './lib/three.module.js';
+import { ASSETS } from './assets/ryutama/index.js';
+// 1 つの WebGL で順に描いて、各カードの 2D canvas に写す(WebGL の数の上限を避ける)
+const R = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+R.setSize(256, 256);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xfff4e0, 0x4a3a6a, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(3, 5, 4); scene.add(sun);
+const cam = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
+const card = (a, host, canvas) => {
+  const d = document.createElement('div'); d.className = 'card';
+  if (canvas) d.append(canvas);
+  d.insertAdjacentHTML('beforeend', `<div><span class="id">${a.id}</span> <b>${a.name}</b></div>`
+    + `<p>${a.motif ?? a.yomi ?? ''}${a.original ? `(元: ${a.original})` : ''}</p><p>${a.role ?? a.note ?? ''}</p>`
+    + `<p class="st">${a.status === 'design' ? 'デザイン画待ち' : a.kind === 'character' ? `暮らす場所: ${a.home}` : a.kind === 'building' ? '建物' : 'エリア'}</p>`);
+  host.append(d);
+};
+for (const a of Object.values(ASSETS)) {
+  if (a.kind !== 'character') { card(a, document.getElementById('places')); continue; }
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  if (a.make) {
+    const g = a.id === 'R06' ? a.make('fire') : a.make();
+    g.userData.anim?.(0.3, false);
+    scene.add(g);
+    const box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3()).length();
+    cam.position.set(c.x + sz * 0.9, c.y + sz * 0.35, c.z + sz * 1.3); cam.lookAt(c);
+    R.render(scene, cam); cv.getContext('2d').drawImage(R.domElement, 0, 0);
+    scene.remove(g);
+  }
+  card(a, document.getElementById('chars'), cv);
+}
+</script>
+</body>
+</html>

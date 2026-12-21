@@ -1,0 +1,31 @@
+// りゅうたまのアセット目録。番号(R = キャラ、P = 場所)で引ける。ほかのページからも import して使える。
+//   import { ASSETS, asset } from './assets/ryutama/index.js';  asset('R01').make()
+import R01 from './R01_mamoru.js';
+import R02 from './R02_gaju.js';
+import R03 from './R03_hoho.js';
+import R04 from './R04_kagekoumori.js';
+import R05 from './R05_nusutton.js';
+import R06 from './R06_kodoragon.js';
+import R07 from './R07_yamidora.js';
+import R08 from './R08_kuina.js';
+import R09 from './R09_washinosuke.js';
+import R10 from './R10_yamane.js';
+import R11 from './R11_tonton.js';
+import R12 from './R12_pao.js';
+import R13 from './R13_shirogane.js';
+import R14 from './R14_dobon.js';
+import R15 from './R15_nagashita.js';
+import R16 from './R16_gabu.js';
+import P01 from './P01_enden.js';
+import P02 from './P02_shionari.js';
+import P03 from './P03_hajimari.js';
+import P04 from './P04_yagisuzu.js';
+import P05 from './P05_tsukiutsushi.js';
+import P06 from './P06_shimakaze.js';
+import P07 from './P07_ooashi.js';
+import P08 from './P08_shirogane-iwa.js';
+import P09 from './P09_hisomi.js';
+import P10 from './P10_mayoisawa.js';
+export const ASSETS = { R01, R02, R03, R04, R05, R06, R07, R08, R09, R10, R11, R12, R13, R14, R15, R16, P01, P02, P03, P04, P05, P06, P07, P08, P09, P10 };
+export const asset = (id) => ASSETS[id];
+export const PLACE_NAMES = Object.fromEntries(Object.values(ASSETS).filter((a) => a.kind === 'area').map((a) => [a.zone, a.name]));

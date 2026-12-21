@@ -8,7 +8,8 @@ import * as THREE from './lib/three.module.js';
 import { createKodomo } from './kodomo.js';
 import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
 import { createFineGround } from './fantasy_fine.js';
-import { buildEnden, buildShionari, PLACE_NAMES, GATE_SIGNS } from './fantasy_buildings.js';
+import { buildEnden, buildShionari, GATE_SIGNS } from './fantasy_buildings.js';
+import { asset, PLACE_NAMES } from './assets/ryutama/index.js';   // R・P 番号のアセット目録
 import { makeMamoru, makeGaju, makeHoho, makeBat, makeNusutton, makeKodoragon, makeYamidoraLight, KODORA, makeKuina, makeWashi, makeYamane } from './fantasy_chars.js';
 
 const Q = new URLSearchParams(location.search);
@@ -653,10 +654,9 @@ const yamane = npc(makeYamane(), yamaneHome.x, yamaneHome.z, 3, () => {
   return hid.length ? `ヤマネだにゃ。ヌスットンが隠したたまごは${hid.map((e) => e.zone).join('と')}だにゃ。全部の光を太くしておいたにゃ` : 'ヤマネだにゃ。暗くても光は見えるにゃ。残りのたまごの光を太くしておいたにゃ';
 });
 // それぞれの暮らしの範囲(設定 Doc の「暮らし」に合わせて): マモル・ホーホーは神殿の前、ガジュは隠れ場所の近く、ヤマネは沢ぞい
-Object.assign(mamoru, { roam: 7, spd: 0.9 });
-Object.assign(hoho, { roam: 6, spd: 0.7 });
-Object.assign(gaju, { roam: 6, spd: 1.6 });
-Object.assign(yamane, { roam: 14, spd: 1.4, ownAnim: true });
+// 数値はアセット(assets/ryutama/R0x_*.js の params)から
+for (const [n, id] of [[mamoru, 'R01'], [gaju, 'R02'], [hoho, 'R03'], [yamane, 'R10']]) { const { roam: r, spd } = asset(id).params; Object.assign(n, { roam: r, spd }); }
+yamane.ownAnim = true;
 kuina.ownAnim = true; washi.ownAnim = true;
 function stepHelpers(dt, t) {
   me.boost = Math.max(0, (me.boost ?? 0) - dt); me.guard = Math.max(0, (me.guard ?? 0) - dt);
