@@ -8,6 +8,7 @@ import * as THREE from './lib/three.module.js';
 import { createKodomo } from './kodomo.js';
 import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
 import { createFineGround } from './fantasy_fine.js';
+import { makeMamoru, makeGaju, makeHoho, makeBat, makeNusutton, makeKodoragon, makeYamidoraLight, KODORA } from './fantasy_chars.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -98,7 +99,8 @@ for (let i = 0; i < 5; i++) {
 }
 
 // ------------------------------------------------ たまご
-const EGG_COL = [[0xe8503a, 0xffd24a], [0x3a9ae8, 0xffffff], [0x4ac86a, 0x2a5a3a], [0xb06ae8, 0xffe08a], [0xffb43a, 0x8a3a1a], [0xf2f2f2, 0x5ad0e8]];
+// 子竜(R06)の色に合わせる: 火・水・森・星・砂・雲
+const EGG_COL = [[0xc8462e, 0x262228], [0x3a9ae8, 0xffffff], [0x4ac86a, 0x2a5a3a], [0x4e4396, 0x9ad8f2], [0xffb43a, 0x8a3a1a], [0xf2f2f2, 0x5ad0e8]];
 const eggs = [];
 {
   const spots = kodomo.zones.filter((z) => z.id !== 'gate');
@@ -300,6 +302,7 @@ const fireballs = [];
 const fbGeo = new THREE.SphereGeometry(0.9, 12, 8), fbMat = new THREE.MeshBasicMaterial({ color: 0xffa030 });
 const ringGeo = new THREE.RingGeometry(2.4, 3.0, 32);
 function stepYami(dt, t) {
+  if (Y.mode === 'return' || Y.mode === 'light') { stepRedeem(dt, t); return; }
   if (Y.gone) {   // 空のかなたへ
     Y.y += dt * 25; Y.x += Math.sin(Y.yaw) * -dt * 30; Y.z += Math.cos(Y.yaw) * -dt * 30;
     yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 1.2);
@@ -413,9 +416,10 @@ function stepHatch(dt, t) {
   if (hatchT < 2.5) hatchEggs.forEach((e, i) => { e.rotation.z = Math.sin(t * 30 + i) * 0.15 * hatchT; });
   else if (hatchEggs.length) {
     for (const e of hatchEggs) { burst(e.position.x, e.position.y + 0.6, e.position.z, 0xfff0a0, 30, 1.2); scene.remove(e); }
+    hatchBabies(hatchEggs);
     hatchEggs.length = 0;
     hikari.visible = true; Y.gone = true;
-    say('光の竜「ヒカリ」が生まれた！ヤミドラは逃げていった', 5);
+    say('6 匹の子竜が生まれた！母さん竜の光の竜「ヒカリ」も来てくれた。ヤミドラは逃げていった', 6);
   }
   if (hikari.visible) {
     const k = Math.min(1, (hatchT - 2.5) / 3);
@@ -484,6 +488,7 @@ function stepFly(dt, t) {
       burst(r.m.position.x, r.m.position.y, r.m.position.z, 0xffd75a, 40, 1.5);
       const n = rings.filter((x) => x.got).length;
       say(n < rings.length ? `星の輪 ${n}/${rings.length}！` : '星の輪を全部くぐった！ヒカリと森を守りぬいた。おめでとう！', 5);
+      if (n === rings.length) setTimeout(startRedeem, 4000);
       stat();
     }
   }
@@ -494,6 +499,178 @@ function stepFly(dt, t) {
   const cg = ground(camera.position.x, camera.position.z) + 1;
   if (camera.position.y < cg) camera.position.y = cg;
   camera.lookAt(H.x, H.y + 2, H.z);
+}
+
+// ------------------------------------------------ 新キャラ R01〜R07(fantasy_chars.js、設定は docs/characters/README.md)
+const KTYPES = ['fire', 'water', 'forest', 'star', 'sand', 'cloud'];   // EGG_COL と同じ順
+const zoneById = (id) => kodomo.zones.find((z) => z.id === id) ?? kodomo.zones[1];
+const zoneAt = (id, fx, fz) => { const [x0, z0, x1, z1] = zoneById(id).box; return { x: x0 + (x1 - x0) * fx, z: z0 + (z1 - z0) * fz }; };
+const faceTo = (g, x, z, dt, k = 4) => { const want = Math.atan2(-(x - g.position.x), -(z - g.position.z)); g.rotation.y += angleDiff(want, g.rotation.y) * Math.min(1, dt * k); };
+const dirWord = (dx, dz) => ['北', '北東', '東', '南東', '南', '南西', '西', '北西'].at(Math.round((Math.atan2(dx, -dz) / (Math.PI / 4) + 8)) % 8);
+const npcs = [];
+function npc(g, x, z, r, talk) {
+  g.position.set(x, ground(x, z), z); scene.add(g);
+  const n = { g, x, z, r, talk, cool: 0, talkT: 0, met: false };
+  npcs.push(n); return n;
+}
+// R01 シーサーのマモル: 神殿の門番。近づくとハートを満タンにしてくれる
+const mamoru = npc(makeMamoru(), temple.x - 7, temple.z + 21, 5, (n) => {
+  if (!n.met) return 'わしはマモル、神殿の門番じゃ。たまご 6 つを森から連れて帰っておくれ';
+  if (me.hearts < 3) { me.hearts = 3; stat(); burst(me.x, me.y + 1, me.z, 0xff8a8a, 20); return 'けがをしておるな。ほれ、元気を分けてやろう(ハート満タン)'; }
+  if (eggCount === 6) return 'よくぞ集めた！神殿の前へ進むのじゃ';
+  return `あと ${6 - eggCount} こじゃ。カゲコウモリは上から踏めば追い払えるぞ`;
+});
+// R03 フクロウ博士ホーホー: たまごの図鑑
+const hoho = npc(makeHoho(), temple.x + 7, temple.z + 21, 5, () => {
+  const got = eggs.map((e, i) => (e.got ? KODORA[KTYPES.at(i)].name : null)).filter(Boolean);
+  return got.length ? `ホー、図鑑によれば ${got.join('・')} が生まれるたまごじゃ。あと ${6 - got.length} こ` : 'ホー。赤は火、青は水、緑は森、紫は星、橙は砂、白は雲の子竜のたまごじゃよ';
+});
+// R02 キジムナーのガジュ: 森の 3 か所に隠れていて、見つけると近いたまごの方角を教えてくれる
+const gajuSpots = [zoneAt('satoyama', 0.5, 0.3), zoneAt('hunter', 0.3, 0.7), zoneAt('ryukyu', 0.75, 0.6)];
+let gajuAt = 0;
+const gaju = npc(makeGaju(), gajuSpots[0].x, gajuSpots[0].z, 3.5, (n) => {
+  const left = eggs.filter((e) => !e.got);
+  let msg = 'ガジュだよ！たまごはもう全部見つけたんだね';
+  if (left.length) {
+    const e = left.sort((a, b) => Math.hypot(a.x - me.x, a.z - me.z) - Math.hypot(b.x - me.x, b.z - me.z))[0];
+    e.hint = 12;
+    msg = `ガジュだよ！ここから${dirWord(e.x - me.x, e.z - me.z)}に ${Math.round(Math.hypot(e.x - me.x, e.z - me.z))}m、${e.zone}に光るたまごがあるよ。柱を太くしといた！`;
+  }
+  // 次の隠れ場所へ
+  setTimeout(() => {
+    burst(n.g.position.x, n.g.position.y + 0.5, n.g.position.z, 0xd93628, 20);
+    gajuAt = (gajuAt + 1) % gajuSpots.length; n.x = gajuSpots.at(gajuAt).x; n.z = gajuSpots.at(gajuAt).z;
+  }, 3500);
+  return msg;
+});
+function stepNpcs(dt, t) {
+  for (const n of npcs) {
+    n.cool -= dt; n.talkT -= dt;
+    n.g.position.set(n.x, ground(n.x, n.z), n.z);
+    const d = Math.hypot(me.x - n.x, me.z - n.z);
+    if (d < 14) faceTo(n.g, me.x, me.z, dt, 3);
+    if (ST.mode === 'walk' && d < n.r && n.cool <= 0 && $('title').style.display === 'none') { say(n.talk(n), 5); n.met = true; n.cool = 10; n.talkT = 2.5; }
+    n.g.userData.anim(t, n.talkT > 0);
+  }
+  for (const e of eggs) if (e.hint > 0) { e.hint -= dt; e.g.children.at(1).scale.set(e.hint > 0 ? 3 : 1, 1, e.hint > 0 ? 3 : 1); }
+}
+
+// R04 カゲコウモリ(3 匹): 近づくと追ってくる。触られるとたまごを 1 つ元の場所へ戻される。上から踏めば追い払える
+const bats = ['hunter', 'satoyama', 'lion'].map((id, i) => {
+  const h = zoneAt(id, 0.5, 0.5), g = makeBat(); scene.add(g);
+  return { g, home: h, x: h.x, z: h.z, y: ground(h.x, h.z) + 3, a: i * 2, flee: 0, down: 0 };
+});
+function stepBats(dt, t) {
+  for (const b of bats) {
+    b.g.userData.anim(t);
+    if (b.down > 0) { b.down -= dt; b.g.visible = b.down <= 0; if (b.down <= 0) Object.assign(b, { x: b.home.x, z: b.home.z }); continue; }
+    const d = Math.hypot(me.x - b.x, me.z - b.z);
+    let tx, tz, ty, sp;
+    if (b.flee > 0) { b.flee -= dt; tx = b.home.x; tz = b.home.z; ty = ground(b.x, b.z) + 9; sp = 7; }
+    else if (ST.mode === 'walk' && d < 14 && eggCount < 6 + 1) { tx = me.x; tz = me.z; ty = me.y + 1.1; sp = 3.0; }
+    else { b.a += dt * 0.6; tx = b.home.x + Math.cos(b.a) * 12; tz = b.home.z + Math.sin(b.a) * 12; ty = ground(b.x, b.z) + 2.5 + Math.sin(t * 2 + b.a) * 0.6; sp = 3.5; }
+    const dx = tx - b.x, dz = tz - b.z, L = Math.hypot(dx, dz) || 1;
+    if (L > 0.3) { b.x += dx / L * Math.min(L, sp * dt); b.z += dz / L * Math.min(L, sp * dt); }
+    b.y += (ty - b.y) * Math.min(1, dt * 2);
+    b.g.position.set(b.x, b.y, b.z); b.g.rotation.y = Math.atan2(-dx, -dz);
+    if (ST.mode !== 'walk' || b.flee > 0) continue;
+    if (Math.hypot(me.x - b.x, me.z - b.z) < 1.2 && Math.abs(me.y + 0.8 - b.y) < 1.4) {
+      if (me.air && me.vy < 0 && me.y + 0.3 > b.y - 0.6) {   // 上から踏んだ
+        burst(b.x, b.y, b.z, 0x6a4a78, 30); b.down = 15; b.g.visible = false; me.vy = 5;
+        say('カゲコウモリを追い払った！', 2.5);
+      } else if (me.inv <= 0) {
+        const e = [...eggs].reverse().find((x) => x.got);
+        if (e) {
+          e.got = false; e.g.visible = true; eggCount--; stat(); showButtons();
+          say(`カゲコウモリにたまごを取られた！${e.zone}に戻されたよ`, 4);
+        } else say('カゲコウモリにつつかれた！ジャンプして上から踏もう', 3);
+        me.inv = 2; b.flee = 5; hurtFlash();
+      }
+    }
+  }
+}
+
+// R05 ヌスットン: 40 秒たつと動き出し、近いたまごを袋に入れて別の場所へ隠す。触るとしばらく目を回す
+const nus = { g: makeNusutton(), x: 0, z: 0, delay: Q.has('eggs') ? 1e9 : 40, stun: 0, rest: 0 };
+{ const p = zoneAt('pond', 0.5, 0.5); nus.x = p.x; nus.z = p.z; scene.add(nus.g); }
+function stepNus(dt, t) {
+  const g = nus.g; let walking = false;
+  nus.delay -= dt; nus.stun -= dt; nus.rest -= dt;
+  const left = eggs.filter((e) => !e.got);
+  if (ST.mode === 'walk' && nus.delay <= 0 && nus.stun <= 0 && nus.rest <= 0 && left.length) {
+    const e = left.sort((a, b) => Math.hypot(a.x - nus.x, a.z - nus.z) - Math.hypot(b.x - nus.x, b.z - nus.z))[0];
+    const dx = e.x - nus.x, dz = e.z - nus.z, L = Math.hypot(dx, dz);
+    nus.x += dx / L * 1.25 * dt; nus.z += dz / L * 1.25 * dt; walking = true;
+    g.rotation.y = Math.atan2(-dx, -dz);
+    if (L < 1.4) {
+      // 別のエリアへ隠す
+      const others = kodomo.zones.filter((z) => z.id !== 'gate' && z.name !== e.zone);
+      const zn = others.at(Math.floor(Math.random() * others.length)), [x0, z0, x1, z1] = zn.box;
+      e.x = x0 + (x1 - x0) * (0.25 + Math.random() * 0.5); e.z = z0 + (z1 - z0) * (0.25 + Math.random() * 0.5); e.zone = zn.name;
+      e.g.position.set(e.x, ground(e.x, e.z), e.z);
+      burst(nus.x, ground(nus.x, nus.z) + 1.5, nus.z, 0xc29b6a, 20);
+      say(`ヌスットンがたまごを袋に入れて、${zn.name}に隠した！`, 4);
+      nus.rest = 10;
+    }
+  } else if (nus.stun > 0) g.rotation.y += dt * 8;   // 目を回す
+  g.position.set(nus.x, ground(nus.x, nus.z), nus.z);
+  g.userData.anim(t, walking);
+  if (ST.mode === 'walk' && nus.stun <= 0 && Math.hypot(me.x - nus.x, me.z - nus.z) < 1.6) {
+    nus.stun = 8; say('ヌスットンをつかまえた！目を回しているうちに先へ', 3);
+    const d = Math.hypot(nus.x - me.x, nus.z - me.z) || 1; nus.x += (nus.x - me.x) / d * 2; nus.z += (nus.z - me.z) / d * 2;
+  }
+}
+
+// R06 6 色の子竜: たまごから 1 匹ずつ生まれ、ヒカリに乗ると後ろをついて飛ぶ
+const babies = [];
+function hatchBabies(eggMeshes) {
+  eggMeshes.forEach((e, i) => {
+    const g = makeKodoragon(KTYPES.at(i)); g.position.copy(e.position); g.scale.setScalar(0.3); scene.add(g);
+    babies.push({ g, born: 0 });
+  });
+}
+function stepBabies(dt, t) {
+  babies.forEach((b, i) => {
+    b.born += dt; const g = b.g;
+    if (ST.mode === 'fly') {
+      const side = (i % 2 ? 1 : -1) * (4 + (i >> 1) * 3), back = 7 + (i >> 1) * 4;
+      const c = Math.cos(H.yaw), s = Math.sin(H.yaw);
+      const tx = H.x + side * c + back * s, tz = H.z - side * s + back * c, ty = H.y + 1 + (i >> 1) * 0.8 + Math.sin(t * 3 + i) * 0.4;
+      g.position.x += (tx - g.position.x) * Math.min(1, dt * 3); g.position.z += (tz - g.position.z) * Math.min(1, dt * 3); g.position.y += (ty - g.position.y) * Math.min(1, dt * 3);
+      g.rotation.set(0, H.yaw, 0); g.scale.setScalar(1.4);
+      g.userData.anim(t + i, true);
+    } else {
+      g.scale.setScalar(Math.min(1.4, 0.3 + b.born * 0.5));
+      g.position.y = ground(g.position.x, g.position.z) + Math.abs(Math.sin(t * 4 + i)) * 0.4;   // ぴょんぴょん
+      faceTo(g, me.x, me.z, dt, 2);
+      g.userData.anim(t + i, b.born < 2);
+    }
+  });
+}
+
+// R07 ヤミドラの正体: 星の輪を全部くぐると戻ってきて、光の姿にかわる
+let yamiLight = null;
+function startRedeem() {
+  Y.gone = false; Y.mode = 'return'; yami.visible = true;
+  Object.assign(Y, { x: H.x + 120, y: H.y + 60, z: H.z });
+  say('ヤミドラが戻ってきた…！', 3);
+}
+function stepRedeem(dt, t) {
+  const side = 16, c = Math.cos(H.yaw), s = Math.sin(H.yaw);
+  const tx = H.x + side * c + 4 * s, tz = H.z - side * s + 4 * c, ty = H.y + 3;
+  const k = Math.min(1, dt * (Y.mode === 'light' ? 2 : 0.7));
+  Y.x += (tx - Y.x) * k; Y.y += (ty - Y.y) * k; Y.z += (tz - Y.z) * k;
+  const d = Math.hypot(tx - Y.x, ty - Y.y, tz - Y.z);
+  const body = Y.mode === 'light' ? yamiLight : yami;
+  body.position.set(Y.x, Y.y, Y.z); body.rotation.set(0, H.yaw, 0);
+  animateDragon(body, t, 1, 0.2);
+  if (Y.mode === 'return' && d < 6) {
+    Y.mode = 'light';
+    yamiLight = makeYamidoraLight(); scene.add(yamiLight);
+    yami.visible = false;
+    burst(Y.x, Y.y, Y.z, 0xffd24c, 120, 2.5);
+    say('ヤミドラが光に戻った！本当は独りぼっちでさみしかったんだね。これからは一緒に夜明けを運ぼう', 7);
+  }
 }
 
 // ------------------------------------------------ 矢印(いちばん近い目当て)
@@ -554,7 +731,8 @@ renderer.setAnimationLoop((now) => {
     me.lastV = dt > 0 ? [(me.x - px) / dt, (me.z - pz) / dt] : [0, 0];
   } else if (ST.mode === 'hatch') stepHatch(dt, t);
   else stepFly(dt, t);
-  if (playing) { stepYami(dt, t); stepFire(dt); } else { yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 0.8); }
+  stepNpcs(dt, t); stepBabies(dt, t);
+  if (playing) { stepYami(dt, t); stepFire(dt); stepBats(dt, t); stepNus(dt, t); } else { yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 0.8); }
   stepSparks(dt);
   stepCompass();
   // たまご・浮島・光の粒
