@@ -198,11 +198,6 @@ export function buildShionari(scene, { pts, lo }) {
   return { group: g };
 }
 
-/** ゾーンの名前(設定シート P03〜P10)。kodomo.load() の前に書きかえると、看板とメッセージに出る */
-export const PLACE_NAMES = {
-  gate: 'はじまりの広場', farm: 'ヤギ鈴の牧場', pond: '月映しの池', ryukyu: '島風の小径',
-  savanna: '大足の草原', lion: '白金のたてがみ岩', hunter: 'ひそみの密林', satoyama: '迷い沢の森',
-};
 export const GATE_SIGNS = {
   arch: [['竜とたまごの森', 40], ['はじまりの広場', 28]],
   gatehouse: [['RYU TO TAMAGO NO MORI', 30], ['竜とたまごの森', 64]],
