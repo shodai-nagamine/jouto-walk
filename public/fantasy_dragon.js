@@ -3,28 +3,37 @@
 import * as THREE from './lib/three.module.js';
 import { VoxelBuilder, voxelMat } from './voxel.js';
 
-/** 中心(cx,cy,cz)・半径(rx,ry,rz)の楕円体を詰める */
+// 形は「単位の箱」の座標で書き、b.k 倍に細かく割って積む(k=2 なら箱は半分の大きさ・数は 8 倍)。
+/** 中心(cx,cy,cz)・半径(rx,ry,rz)の楕円体を詰める。色の関数には単位の座標を渡す */
 function ell(b, cx, cy, cz, rx, ry, rz, c) {
-  for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++)
-    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++)
-      for (let z = Math.floor(cz - rz); z <= Math.ceil(cz + rz); z++) {
+  const k = b.k ?? 1, f = (v) => (v + 0.5) / k - 0.5;
+  for (let X = Math.floor((cx - rx) * k) - 1; X <= Math.ceil((cx + rx) * k) + 1; X++)
+    for (let Y = Math.floor((cy - ry) * k) - 1; Y <= Math.ceil((cy + ry) * k) + 1; Y++)
+      for (let Z = Math.floor((cz - rz) * k) - 1; Z <= Math.ceil((cz + rz) * k) + 1; Z++) {
+        const x = f(X), y = f(Y), z = f(Z);
         const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 + ((z - cz) / rz) ** 2;
-        if (d <= 1) b.set(x, y, z, typeof c === 'function' ? c(x, y, z) : c);
+        if (d <= 1) b.set(X, Y, Z, typeof c === 'function' ? c(Math.round(x), Math.round(y), Math.round(z)) : c);
       }
 }
+/** 単位の座標で [x0,x1)×[y0,y1)×[z0,z1) を詰める */
 const box = (b, x0, x1, y0, y1, z0, z1, c) => {
-  for (let i = x0; i < x1; i++) for (let j = y0; j < y1; j++) for (let k = z0; k < z1; k++) b.set(i, j, k, typeof c === 'function' ? c(i, j, k) : c);
+  const k = b.k ?? 1;
+  for (let i = Math.round(x0 * k); i < Math.round(x1 * k); i++) for (let j = Math.round(y0 * k); j < Math.round(y1 * k); j++) for (let l = Math.round(z0 * k); l < Math.round(z1 * k); l++)
+    b.set(i, j, l, typeof c === 'function' ? c(Math.floor(i / k), Math.floor(j / k), Math.floor(l / k)) : c);
 };
+const dot = (b, x, y, z, c) => box(b, x, x + 1, y, y + 1, z, z + 1, c);
+/** k 倍に細かい VoxelBuilder */
+const fineBuilder = (s, k, origin) => { const b = new VoxelBuilder(s / k, origin); b.k = k; return b; };
 
 /**
  * 竜。col = { body, belly, wing, bone, horn, eye }。s = 箱 1 つの大きさ(m)。
  * 全長はおよそ 46 箱(s=0.3 で 14m)、翼を広げて 50 箱。
  */
-export function makeDragon(col, s = 0.3) {
+export function makeDragon(col, s = 0.3, k = 2) {
   const g = new THREE.Group();
   const part = (parent, P, fill, jitter = 0.06) => {
     const piv = new THREE.Group(); piv.position.set(P[0] * s, P[1] * s, P[2] * s); parent.add(piv);
-    const b = new VoxelBuilder(s, [-P[0] * s, -P[1] * s, -P[2] * s]); fill(b);
+    const b = fineBuilder(s, k, [-P[0] * s, -P[1] * s, -P[2] * s]); fill(b);
     const m = new THREE.Mesh(b.build(jitter), voxelMat); m.castShadow = true; piv.add(m);
     piv.userData.base = P;
     return piv;
@@ -45,31 +54,36 @@ export function makeDragon(col, s = 0.3) {
     ell(b, 0, 17.5, -15, 3.2, 3, 3.6, col.body);            // 頭
     ell(b, 0, 16.6, -19, 2.2, 1.9, 2.6, col.body);          // 鼻先
     box(b, -1, 1, 15, 16, -21, -15, col.belly);             // あご
-    b.set(-1, 17, -21, 0x231a1a); b.set(0, 17, -21, 0x231a1a); // 鼻の穴
+    box(b, -1.5, -0.5, 17, 17.5, -21.5, -20.5, 0x231a1a); box(b, 0.5, 1.5, 17, 17.5, -21.5, -20.5, 0x231a1a);   // 鼻の穴
     for (const sx of [-1, 1]) {
-      b.set(sx * 3 - (sx < 0 ? 1 : 0), 18, -17, col.eye); b.set(sx * 3 - (sx < 0 ? 1 : 0), 18, -16, col.eye);
-      for (let k = 0; k < 5; k++) b.set(sx * (2 + (k >> 1)) - (sx < 0 ? 1 : 0), 20 + k, -13 + k, col.horn);   // 角
+      const ex = sx > 0 ? 2.5 : -3.5;
+      box(b, ex, ex + 1, 17.5, 18.5, -17.5, -15.5, col.eye); box(b, ex + (sx > 0 ? 0.5 : 0), ex + (sx > 0 ? 1 : 0.5), 18, 18.5, -17, -16, 0x111111);   // 目と瞳
+      for (let t = 0; t < 10; t++) { const w = t < 6 ? 1 : 0.5; box(b, sx * (2 + t * 0.25) - (sx < 0 ? w : 0), sx * (2 + t * 0.25) + (sx > 0 ? w : 0), 20 + t * 0.5, 20.5 + t * 0.5, -13 + t * 0.5, -12 + t * 0.5, col.horn); }   // 角(先ほど細く)
     }
-    for (let z = -12; z <= -9; z += 2) b.set(0, 21 - (z + 12) / 2, z, col.horn);
+    for (let z = -12; z <= -9; z += 1) box(b, -0.5, 0.5, 20.5 - (z + 12) / 2, 21.5 - (z + 12) / 2, z, z + 1, col.horn);   // たてがみ
   });
   // しっぽ 3 節
   const seg = (parent, P, len, r0, r1, tip) => part(parent, P, (b) => {
     for (let k = 0; k <= len; k++) { const r = r0 + (r1 - r0) * k / len; ell(b, P[0], P[1] + k * 0.15, P[2] + k, r, r, 1.2, scale); }
-    if (tip) { for (let w = 0; w < 4; w++) box(b, P[0] - 3 + w, P[0] + 4 - w, P[1] + len * 0.15, P[1] + len * 0.15 + 1, P[2] + len + w, P[2] + len + w + 1, col.horn); }
+    if (tip) { for (let w = 0; w < 8; w++) box(b, P[0] - 3 + w * 0.5, P[0] + 4 - w * 0.5, P[1] + len * 0.15, P[1] + len * 0.15 + 0.5, P[2] + len + w * 0.5, P[2] + len + w * 0.5 + 0.5, col.horn); }
   });
   const tail1 = seg(torso, [0, 7, 8], 8, 3.6, 2.6);
   const tail2 = seg(tail1, [0, 8.2, 16], 8, 2.4, 1.6);
   const tail3 = seg(tail2, [0, 9.4, 24], 8, 1.5, 0.8, true);
   // 翼(付け根は肩)。右が +X
   const wing = (sx) => part(torso, [sx * 4, 11, -3], (b) => {
-    const L = 22;
-    for (let u = 0; u < L; u++) {
-      const z0 = -3 + Math.round(u * 0.28);
-      const chord = Math.round(11 * (1 - u / L) ** 0.6 + 2 - 2.2 * Math.abs(Math.sin(u * Math.PI / 5.5)));
-      const x = sx > 0 ? 4 + u : -5 - u;
-      for (let k = 0; k < chord; k++) b.set(x, 11, z0 + k, k === 0 || u % 6 === 5 ? col.bone : col.wing);
-      b.set(x, 12, z0, col.bone);                              // 前縁の骨は太く
-      if (u === L - 1) { b.set(x + sx, 12, z0 - 1, col.horn); b.set(x + sx * 2, 13, z0 - 1, col.horn); }   // 先の爪
+    // 翼の膜は細かい箱 1 枚の厚さ、骨は 2 枚
+    const L = 22, kk = b.k;
+    for (let U = 0; U < L * kk; U++) {
+      const u = U / kk;
+      const z0 = -3 + u * 0.28;
+      const chord = 11 * (1 - u / L) ** 0.6 + 2 - 2.2 * Math.abs(Math.sin(u * Math.PI / 5.5));
+      const X = sx > 0 ? 4 * kk + U : -4 * kk - 1 - U;
+      const Z0 = Math.round(z0 * kk), Z1 = Math.round((z0 + chord) * kk);
+      const finger = Math.floor(u) % 6 === 5 && U % kk === 0;
+      for (let Z = Z0; Z < Z1; Z++) b.set(X, 11 * kk, Z, Z <= Z0 + 1 || finger ? col.bone : col.wing);
+      b.set(X, 11 * kk + 1, Z0, col.bone); b.set(X, 11 * kk + 1, Z0 + 1, col.bone);   // 前縁の骨は太く
+      if (U === L * kk - 1) for (let t = 1; t <= 3; t++) b.set(X + sx * t, 11 * kk + t, Z0 - t, col.horn);   // 先の爪
     }
   }, 0.04);
   g.userData.parts = { wingL: wing(-1), wingR: wing(1), neck, tail: [tail1, tail2, tail3], torso };
@@ -118,19 +132,19 @@ export function makeHero() {
 
 /** 竜のたまご(高さ約 1.2m)。col = 地の色、dot = 模様 */
 export function makeEgg(col, dot) {
-  const b = new VoxelBuilder(0.12);
+  const b = fineBuilder(0.12, 2, [0, 0, 0]);
   ell(b, 0, 5, 0, 4, 5.2, 4, (x, y, z) => (((x * 3 + y * 5 + z * 7) & 7) === 0 && y > 1 ? dot : col));
   return new THREE.Mesh(b.build(0.08), voxelMat);
 }
 
 /** 空に浮かぶ島(半径 r 箱、箱 1m)。下は岩のつらら、上は草と光る結晶 */
 export function makeIsland(r, seed = 1) {
-  const b = new VoxelBuilder(1);
+  const b = fineBuilder(1, 2, [0, 0, 0]);
   const rnd = (n) => { const x = Math.sin(seed * 91.7 + n * 13.3) * 43758.5; return x - Math.floor(x); };
   for (let x = -r; x <= r; x++) for (let z = -r; z <= r; z++) {
     const d = Math.hypot(x, z) / r; if (d > 1) continue;
     const depth = Math.round((1 - d) ** 1.4 * r * 1.6 + rnd(x * 7 + z) * 3);
-    for (let y = -depth; y <= 0; y++) b.set(x, y, z, y === 0 ? 0x6fbf5a : y > -2 ? 0x7a5a3a : y < -depth + 2 ? 0x5a5070 : 0x6e6478);
+    for (let y = -depth; y <= 0; y++) dot(b, x, y, z, y === 0 ? 0x6fbf5a : y > -2 ? 0x7a5a3a : y < -depth + 2 ? 0x5a5070 : 0x6e6478);
   }
   // 結晶
   for (let n = 0; n < 5; n++) {

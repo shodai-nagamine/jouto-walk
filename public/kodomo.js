@@ -222,7 +222,7 @@ export function createKodomo(ctx) {
       if (q < 1) { h = Math.floor(pond.level / VH) * VH; c = 0x4e8aa0; }
       top[k * nx + i] = h; rgb[k * nx + i] = c;
     }
-    vgrid = { x0, z0, nx, nz, top };
+    vgrid = { x0, z0, nx, nz, top, rgb, pond, meshes: [] };   // rgb・pond・meshes は足元を細かくするページ(fantasy_fine.js)用
     // 64m ごとの塊に分けて、見えない塊は描かない
     const CH = 32, side = new THREE.Color(), tc = new THREE.Color();
     for (let ck = 0; ck < nz; ck += CH) for (let ci = 0; ci < nx; ci += CH) {
@@ -264,7 +264,7 @@ export function createKodomo(ctx) {
       geo.setIndex(new THREE.Uint32BufferAttribute(idx, 1));
       geo.computeBoundingSphere();
       const m = new THREE.Mesh(geo, voxelMat); m.receiveShadow = true;
-      group.add(m);
+      group.add(m); vgrid.meshes.push(m);
     }
     voxelDecor(nx, nz, rgb);
   }
@@ -1022,5 +1022,6 @@ export function createKodomo(ctx) {
     bounds: () => B,
     mapImage: () => mapCanvas,
     entrance: () => ZONES[0].gate ?? null,
+    voxelGrid: () => vgrid, smoothGround: (x, z) => smoothGround(x, z),
   };
 }
