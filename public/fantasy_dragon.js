@@ -5,7 +5,7 @@ import { VoxelBuilder, voxelMat } from './voxel.js';
 
 // 形は「単位の箱」の座標で書き、b.k 倍に細かく割って積む(k=2 なら箱は半分の大きさ・数は 8 倍)。
 /** 中心(cx,cy,cz)・半径(rx,ry,rz)の楕円体を詰める。色の関数には単位の座標を渡す */
-function ell(b, cx, cy, cz, rx, ry, rz, c) {
+export function ell(b, cx, cy, cz, rx, ry, rz, c) {
   const k = b.k ?? 1, f = (v) => (v + 0.5) / k - 0.5;
   for (let X = Math.floor((cx - rx) * k) - 1; X <= Math.ceil((cx + rx) * k) + 1; X++)
     for (let Y = Math.floor((cy - ry) * k) - 1; Y <= Math.ceil((cy + ry) * k) + 1; Y++)
@@ -16,14 +16,14 @@ function ell(b, cx, cy, cz, rx, ry, rz, c) {
       }
 }
 /** 単位の座標で [x0,x1)×[y0,y1)×[z0,z1) を詰める */
-const box = (b, x0, x1, y0, y1, z0, z1, c) => {
+export const box = (b, x0, x1, y0, y1, z0, z1, c) => {
   const k = b.k ?? 1;
   for (let i = Math.round(x0 * k); i < Math.round(x1 * k); i++) for (let j = Math.round(y0 * k); j < Math.round(y1 * k); j++) for (let l = Math.round(z0 * k); l < Math.round(z1 * k); l++)
     b.set(i, j, l, typeof c === 'function' ? c(Math.floor(i / k), Math.floor(j / k), Math.floor(l / k)) : c);
 };
-const dot = (b, x, y, z, c) => box(b, x, x + 1, y, y + 1, z, z + 1, c);
+export const dot = (b, x, y, z, c) => box(b, x, x + 1, y, y + 1, z, z + 1, c);
 /** k 倍に細かい VoxelBuilder */
-const fineBuilder = (s, k, origin) => { const b = new VoxelBuilder(s / k, origin); b.k = k; return b; };
+export const fineBuilder = (s, k, origin) => { const b = new VoxelBuilder(s / k, origin); b.k = k; return b; };
 
 /**
  * 竜。col = { body, belly, wing, bone, horn, eye }。s = 箱 1 つの大きさ(m)。
