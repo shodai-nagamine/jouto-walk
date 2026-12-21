@@ -241,9 +241,10 @@ function showButtons() {
   $('hako').style.display = walk ? 'block' : 'none';
   $('mount').style.display = walk && SK.shisa ? 'block' : 'none';
   for (const k of ['up', 'down']) $(k).style.display = fly ? 'block' : 'none';
+  $('land').style.display = fly && ST.cleared ? 'block' : 'none';
   $('boost').style.display = fly || walk ? 'block' : 'none';   // ダッシュは歩きでも飛行でも
   pad.style.display = walk || fly ? 'block' : 'none';
-  $('msg').textContent = walk ? (eggCount < 6 ? '光の柱がたまごの目印。右上の矢印の方へ' : '矢印の方の神殿へ戻ろう')
+  $('msg').textContent = walk && ST.cleared ? 'クリア！森の仲間たちに会いに行こう。ヒカリのそばで 🐉 に乗れる' : walk ? (eggCount < 6 ? '光の柱がたまごの目印。右上の矢印の方へ' : '矢印の方の神殿へ戻ろう')
     : fly ? 'スティックで曲がる・上へ/下へで高さ。星の輪をくぐろう' : '';
 }
 function stat() {
@@ -322,7 +323,7 @@ function stepWalk(dt) {
     }
   }
   // 神殿に戻った
-  if (eggCount === 6 && Math.hypot(me.x - temple.x, me.z - temple.z) < 34) startHatch();
+  if (eggCount === 6 && !ST.hatched && Math.hypot(me.x - temple.x, me.z - temple.z) < 34) startHatch();
   // カメラ
   if (view.hako) { hakoCamera(); return; }
   // 見上げ: pitch が 0.05 より下では、カメラは主人公の後ろ低めにとどめて、見る点を空へ上げる
@@ -458,7 +459,7 @@ const hatchEggs = [];
 function startHatch() {
   if (view.hako) setHako(false);
   if (ST.mode !== 'walk') return;
-  ST.mode = 'hatch'; hatchT = 0; showButtons(); stat();
+  ST.mode = 'hatch'; ST.hatched = true; hatchT = 0; showButtons(); stat();
   for (const f of fireballs) scene.remove(f.ring, f.ball);
   fireballs.length = 0;
   const sec = Math.round((performance.now() - startAt) / 1000);
@@ -502,7 +503,7 @@ $('ride').addEventListener('click', () => { setHako(false); startFly(); });
 $('hako').addEventListener('click', () => setHako(!view.hako));
 function startFly() {
   $('ride').style.display = 'none';
-  ST.mode = 'fly';
+  ST.mode = 'fly'; ST.landed = false;
   hikari.visible = true; hikari.scale.setScalar(1);
   if (!H.x) Object.assign(H, { x: temple.x, z: temple.z + 26, yaw: 0 });
   H.y = ground(H.x, H.z) + 3; H.speed = 0; H.pitch = 0.3;
@@ -927,8 +928,34 @@ function stepRedeem(dt, t) {
     yamiLight = makeYamidoraLight(); scene.add(yamiLight);
     yami.visible = false;
     burst(Y.x, Y.y, Y.z, 0xffd24c, 120, 2.5);
-    say('ヤミドラが光に戻った！本当は独りぼっちでさみしかったんだね。これからは一緒に夜明けを運ぼう', 7);
+    say('ヤミドラが光に戻った！本当は独りぼっちでさみしかったんだね。これからは一緒に夜明けを運ぼう。🛬 で降りて森を歩けるよ', 7);
+    ST.cleared = true; showButtons();
   }
+}
+
+// クリア後: ヒカリから降りて森を歩ける。ヒカリはその場に降りて待ち、🐉 ボタンでまた乗れる
+function land() {
+  if (ST.mode !== 'fly') return;
+  const gx = H.x, gz = H.z, gy = ground(gx, gz);
+  H.y = gy; H.pitch = 0; H.speed = 0;
+  hikari.position.set(gx, gy, gz); hikari.rotation.set(0, H.yaw, 0);
+  scene.add(hero); hero.rotation.set(0, 0, 0);
+  const P = hero.userData.parts; P.legL.rotation.set(0, 0, 0); P.legR.rotation.set(0, 0, 0); P.armL.rotation.x = P.armR.rotation.x = 0;
+  const c = Math.cos(H.yaw), sn = Math.sin(H.yaw);
+  me.x = gx + c * 8; me.z = gz - sn * 8; me.y = ground(me.x, me.z); me.vy = 0; me.air = false; me.yaw = H.yaw;
+  ST.mode = 'walk'; ST.landed = true;
+  view.dist = 9; view.pitch = 0.38; view.yaw = H.yaw;
+  burst(gx, gy + 1, gz, 0xfff4c8, 40, 1.5);
+  $('ride').style.display = 'block'; $('ride').textContent = '🐉 ヒカリに乗る';
+  showButtons(); stat();
+  say('ヒカリから降りた。森の仲間たちに会いに行こう(🐉 でまた乗れる)', 4);
+}
+$('land').addEventListener('click', land);
+function stepLanded(t) {
+  if (!ST.landed) return;
+  animateDragon(hikari, t, 0.15, 0.6);
+  const d = Math.hypot(me.x - hikari.position.x, me.z - hikari.position.z);
+  $('ride').style.display = d < 12 ? 'block' : 'none';   // ヒカリのそばでだけ乗れる
 }
 
 // ------------------------------------------------ 矢印(いちばん近い目当て)
@@ -964,7 +991,7 @@ function placeAtGate() {
   me.y = ground(me.x, me.z); me.air = false; me.vy = 0;
 }
 placeAtGate();
-if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns, animals16, kinNpcs };   // テスト用
+if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns, animals16, kinNpcs, ST, showButtons };   // テスト用
 if (Q.get('at') === 'rock') { me.x = SK.rock.x + 5; me.z = SK.rock.z; } else if (Q.get('at') === 'thorn') { me.x = SK.thorn.x + 7; me.z = SK.thorn.z; }   // テスト用
 fine.update(me.x, me.z); me.y = ground(me.x, me.z);
 Y.x = me.x + 60; Y.z = me.z;
@@ -992,7 +1019,7 @@ renderer.setAnimationLoop((now) => {
     me.lastV = dt > 0 ? [(me.x - px) / dt, (me.z - pz) / dt] : [0, 0];
   } else if (ST.mode === 'hatch') stepHatch(dt, t);
   else stepFly(dt, t);
-  stepNpcs(dt, t); stepHelpers(dt, t); stepBonus(dt, t); stepBabies(dt, t);
+  stepNpcs(dt, t); stepHelpers(dt, t); stepBonus(dt, t); stepLanded(t); stepBabies(dt, t);
   if (playing) { stepYami(dt, t); stepFire(dt); stepBats(dt, t); stepNus(dt, t); } else { yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 0.8); }
   stepSparks(dt);
   stepCompass();
