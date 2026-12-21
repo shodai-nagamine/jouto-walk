@@ -8,7 +8,7 @@ import * as THREE from './lib/three.module.js';
 import { createKodomo } from './kodomo.js';
 import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
 import { createFineGround } from './fantasy_fine.js';
-import { makeMamoru, makeGaju, makeHoho, makeBat, makeNusutton, makeKodoragon, makeYamidoraLight, KODORA } from './fantasy_chars.js';
+import { makeMamoru, makeGaju, makeHoho, makeBat, makeNusutton, makeKodoragon, makeYamidoraLight, KODORA, makeKuina, makeWashi, makeYamane } from './fantasy_chars.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -252,7 +252,7 @@ function stepWalk(dt) {
     const k = Math.min(1, L), run = keys.has('shift') || L > 0.9;
     const c = Math.cos(view.yaw), sn = Math.sin(view.yaw);
     const wx = (fx * c + fz * sn) / L, wz = (-fx * sn + fz * c) / L;
-    const v = (run ? 4.2 : 2) * k * dt;
+    const v = (run ? 4.2 : 2) * (me.boost > 0 ? 1.6 : 1) * k * dt;   // クイナ走り(R08)で速くなる
     me.x += wx * v; me.z += wz * v;
     me.yaw = Math.atan2(-wx, -wz);
     collide();
@@ -336,7 +336,7 @@ function stepYami(dt, t) {
     const s = yami.userData.s;
     const mouth = new THREE.Vector3(0, 16.6 * s, -21 * s).applyMatrix4(yami.matrixWorld);
     const ball = new THREE.Mesh(fbGeo, fbMat); ball.position.copy(mouth); scene.add(ball);
-    fireballs.push({ ring, ball, from: mouth.clone(), to: new THREE.Vector3(gx, gy + 0.5, gz), t: 0, T: 1.7 });
+    fireballs.push({ ring, ball, from: mouth.clone(), to: new THREE.Vector3(gx, gy + 0.5, gz), t: 0, T: me.guard > 0 ? 2.8 : 1.7 });   // ワシノスケ(R09)がいると早く気づける
   }
 }
 function stepFire(dt) {
@@ -555,6 +555,55 @@ function stepNpcs(dt, t) {
   for (const e of eggs) if (e.hint > 0) { e.hint -= dt; e.g.children.at(1).scale.set(e.hint > 0 ? 3 : 1, 1, e.hint > 0 ? 3 : 1); }
 }
 
+// R08 クイナ隊長: やぶを走り回る伝令。会うと「クイナ走り」(30 秒、足が速くなる)を教えてくれる
+// (本物のヤンバルクイナはほとんど飛べず、地上を速く走る。夜は木に登って眠る)
+const kuinaPath = [zoneAt('ryukyu', 0.2, 0.3), zoneAt('ryukyu', 0.8, 0.3), zoneAt('ryukyu', 0.8, 0.8), zoneAt('ryukyu', 0.2, 0.8)];
+let kuinaLeg = 0;
+const kuina = npc(makeKuina(), kuinaPath[0].x, kuinaPath[0].z, 2.8, () => {
+  me.boost = 30;
+  return 'クイナ隊長である！伝令は足が命。クイナ走りを教えてやろう(30 秒、足が速くなる)';
+});
+kuina.move = (dt) => {
+  if (kuina.talkT > 0) return false;   // 話している間は止まる
+  const p = kuinaPath.at(kuinaLeg), dx = p.x - kuina.x, dz = p.z - kuina.z, L = Math.hypot(dx, dz);
+  if (L < 1) { kuinaLeg = (kuinaLeg + 1) % kuinaPath.length; return true; }
+  kuina.x += dx / L * 3.2 * dt; kuina.z += dz / L * 3.2 * dt;
+  kuina.g.rotation.y = Math.atan2(-dx, -dz);
+  return true;
+};
+// R09 ワシノスケ: 琉球弧エリアの高い木の上の見張り番。会うと 60 秒いっしょに飛び、
+// 火の玉の赤い輪を早めに知らせ(落ちるまでが長くなる)、近づくカゲコウモリを追い払う(本物のカンムリワシは小動物をねらう猛禽)
+const washiHome = zoneAt('ryukyu', 0.6, 0.45);
+const washi = npc(makeWashi(), washiHome.x, washiHome.z, 4, () => {
+  me.guard = 60;
+  return 'ワシノスケだ。しばらく空から見張ってやる。火の玉もカゲコウモリも、先に見つけてやるぞ';
+});
+washi.perchY = 7;
+// R10 ヤマネ: 里山の沢ぞいにいる夜目のきく猫。会うと、ヌスットンが隠したたまごの光を見つけてくれる
+const yamaneHome = zoneAt('satoyama', 0.4, 0.6);
+const yamane = npc(makeYamane(), yamaneHome.x, yamaneHome.z, 3, () => {
+  const hid = eggs.filter((e) => !e.got && e.hidden);
+  for (const e of eggs) if (!e.got) e.hint = 20;
+  return hid.length ? `ヤマネだにゃ。ヌスットンが隠したたまごは${hid.map((e) => e.zone).join('と')}だにゃ。全部の光を太くしておいたにゃ` : 'ヤマネだにゃ。暗くても光は見えるにゃ。残りのたまごの光を太くしておいたにゃ';
+});
+function stepHelpers(dt, t) {
+  me.boost = Math.max(0, (me.boost ?? 0) - dt); me.guard = Math.max(0, (me.guard ?? 0) - dt);
+  kuina.g.userData.anim(t, kuina.move(dt));
+  // ワシノスケ: 見張り中は主人公の上を回る。それ以外は木の上
+  if (me.guard > 0 && ST.mode === 'walk') {
+    const a = t * 0.8; washi.x = me.x + Math.cos(a) * 9; washi.z = me.z + Math.sin(a) * 9;
+    washi.g.position.set(washi.x, me.y + 8, washi.z); washi.g.rotation.y = -a;
+    washi.g.userData.anim(t, true);
+    for (const b of bats) if (b.down <= 0 && b.flee <= 0 && Math.hypot(b.x - me.x, b.z - me.z) < 16) {
+      b.flee = 8; burst(b.x, b.y, b.z, 0x6b4a33, 15); say('ワシノスケがカゲコウモリを追い払った！', 2.5);
+    }
+  } else {
+    if (Math.hypot(washi.x - washiHome.x, washi.z - washiHome.z) > 1) { washi.x = washiHome.x; washi.z = washiHome.z; }
+    washi.g.position.y += washi.perchY;
+  }
+  yamane.g.userData.anim(t, false);
+}
+
 // R04 カゲコウモリ(3 匹): 近づくと追ってくる。触られるとたまごを 1 つ元の場所へ戻される。上から踏めば追い払える
 const bats = ['hunter', 'satoyama', 'lion'].map((id, i) => {
   const h = zoneAt(id, 0.5, 0.5), g = makeBat(); scene.add(g);
@@ -607,7 +656,7 @@ function stepNus(dt, t) {
       const others = kodomo.zones.filter((z) => z.id !== 'gate' && z.name !== e.zone);
       const zn = others.at(Math.floor(Math.random() * others.length)), [x0, z0, x1, z1] = zn.box;
       e.x = x0 + (x1 - x0) * (0.25 + Math.random() * 0.5); e.z = z0 + (z1 - z0) * (0.25 + Math.random() * 0.5); e.zone = zn.name;
-      e.g.position.set(e.x, ground(e.x, e.z), e.z);
+      e.g.position.set(e.x, ground(e.x, e.z), e.z); e.hidden = true;
       burst(nus.x, ground(nus.x, nus.z) + 1.5, nus.z, 0xc29b6a, 20);
       say(`ヌスットンがたまごを袋に入れて、${zn.name}に隠した！`, 4);
       nus.rest = 10;
@@ -731,7 +780,7 @@ renderer.setAnimationLoop((now) => {
     me.lastV = dt > 0 ? [(me.x - px) / dt, (me.z - pz) / dt] : [0, 0];
   } else if (ST.mode === 'hatch') stepHatch(dt, t);
   else stepFly(dt, t);
-  stepNpcs(dt, t); stepBabies(dt, t);
+  stepNpcs(dt, t); stepHelpers(dt, t); stepBabies(dt, t);
   if (playing) { stepYami(dt, t); stepFire(dt); stepBats(dt, t); stepNus(dt, t); } else { yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 0.8); }
   stepSparks(dt);
   stepCompass();
