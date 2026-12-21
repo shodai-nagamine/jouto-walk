@@ -11,6 +11,7 @@ import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fant
 import { createFineGround } from './fantasy_fine.js';
 import { buildEnden, buildShionari, GATE_SIGNS } from './fantasy_buildings.js';
 import { asset, PLACE_NAMES } from './assets/ryutama/index.js';   // R・P 番号のアセット目録
+import { makeTonton, makePao, makeShirogane, makeDobon, makeNagashita, makeGabu } from './fantasy_chars.js';
 import { makeMamoru, makeGaju, makeHoho, makeBat, makeNusutton, makeKodoragon, makeYamidoraLight, KODORA, makeKuina, makeWashi, makeYamane } from './fantasy_chars.js';
 
 const Q = new URLSearchParams(location.search);
@@ -129,7 +130,7 @@ const eggs = [];
       new THREE.MeshBasicMaterial({ color: EGG_COL[i][0], transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     beam.position.y = 35; g.add(beam);
     g.position.set(x, ground(x, z), z); scene.add(g);
-    eggs.push({ g, egg, x, z, got: false, zone: zn.name });
+    eggs.push({ g, egg, x, z, ox: x, oz: z, oZone: zn.name, got: false, zone: zn.name });
   });
 }
 let eggCount = 0;
@@ -418,6 +419,7 @@ function hurt(from) {
   if (me.mount && SK.shield <= 0) {   // S03 シーサーは火の玉を 1 回防ぐ(20 秒で戻る)
     SK.shield = 20; me.inv = 1.2; burst(me.x, me.y + 1, me.z, 0xffd24c, 30, 1.2); say('マモルが火の玉をはね返した！(20 秒後にまた守れる)', 3); return;
   }
+  if (me.water > 0) { me.inv = 1.0; burst(me.x, me.y + 1, me.z, 0x6ac8ff, 30, 1.2); say('パオの水が火の玉を消した！', 2); return; }   // R12
   me.hearts--; me.inv = 1.6; hurtFlash();
   const d = Math.hypot(me.x - from.x, me.z - from.z) || 1;
   me.x += (me.x - from.x) / d * 2; me.z += (me.z - from.z) / d * 2; me.vy = 4; me.air = true;
@@ -675,7 +677,34 @@ const yamane = npc(makeYamane(), yamaneHome.x, yamaneHome.z, 3, () => {
 for (const [n, id] of [[mamoru, 'R01'], [gaju, 'R02'], [hoho, 'R03'], [yamane, 'R10']]) { const { roam: r, spd } = asset(id).params; Object.assign(n, { roam: r, spd }); }
 yamane.ownAnim = true;
 kuina.ownAnim = true; washi.ownAnim = true;
+// R11〜R16 どうぶつの住人(役割は docs/characters/README.md)。数値は assets/ryutama/R1x の params
+const tonton = npc(makeTonton(), ...Object.values(zoneAt('farm', 0.35, 0.4)), 3, () => {
+  if (me.hearts < 3) { me.hearts++; stat(); burst(me.x, me.y + 1, me.z, 0xe8c27a, 16); return 'トントンだブー。焼きたてのちんすこう、ひとつどうぞ(ハート +1)'; }
+  return 'トントンだブー。鼻で土を掘るのが得意。おなかがすいたら、また来てね';
+});
+const pao = npc(makePao(), ...Object.values(zoneAt('savanna', 0.5, 0.45)), 5, () => {
+  me.water = 40;
+  return 'わしはパオ。鼻の水で守ってやろう。しばらく火の玉は消えてしまうぞ(40 秒)';
+});
+const shirogane = npc(makeShirogane(), ...Object.values(zoneAt('lion', 0.55, 0.5)), 3.5, () => {
+  me.inv = 8;
+  return 'われはシロガネ、円殿の騎士。マモルには負けぬ。騎士の守りを授けよう(8 秒なにも効かない)';
+});
+const dobon = npc(makeDobon(), ...Object.values(zoneAt('savanna', 0.25, 0.75)), 4, () => 'ふわぁ…ドボンだよ。池を渡りたくなったら、いつか背中に乗せてあげる…ふわぁ');
+const nagashita = npc(makeNagashita(), ...Object.values(zoneAt('hunter', 0.6, 0.35)), 3, () => {
+  const hid = eggs.filter((e) => !e.got && e.hidden);
+  for (const e of hid) { e.x = e.ox; e.z = e.oz; e.zone = e.oZone; e.hidden = false; e.g.position.set(e.x, ground(e.x, e.z), e.z); }
+  return hid.length ? `ナガシタだよ。ヌスットンの袋から、たまごを ${hid.length} こ取り返して元の場所に戻しといた` : 'ナガシタだよ。長い舌で、なくし物ならなんでも探すよ';
+});
+const gabu = npc(makeGabu(), ...Object.values(zoneAt('hunter', 0.3, 0.3)), 3.5, () => 'ガ、ガブです…こわくないよ。沼の渡し守なんだ。背中の板を渡っていいよ');
+for (const [n, id] of [[tonton, 'R11'], [pao, 'R12'], [shirogane, 'R13'], [dobon, 'R14'], [nagashita, 'R15'], [gabu, 'R16']]) {
+  const { roam: r = 6, spd = 1 } = asset(id).params; Object.assign(n, { roam: r, spd, ownAnim: true });
+}
+const animals16 = [tonton, pao, shirogane, dobon, nagashita, gabu];
+
 function stepHelpers(dt, t) {
+  me.water = Math.max(0, (me.water ?? 0) - dt);
+  for (const n of animals16) n.g.userData.anim(t, n.moving);
   me.boost = Math.max(0, (me.boost ?? 0) - dt); me.guard = Math.max(0, (me.guard ?? 0) - dt);
   kuina.g.userData.anim(t, kuina.move(dt));
   // ワシノスケ: 見張り中は主人公の上を回る。それ以外は木の上
@@ -920,7 +949,7 @@ function placeAtGate() {
   me.y = ground(me.x, me.z); me.air = false; me.vy = 0;
 }
 placeAtGate();
-if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns };   // テスト用
+if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns, animals16 };   // テスト用
 if (Q.get('at') === 'rock') { me.x = SK.rock.x + 5; me.z = SK.rock.z; } else if (Q.get('at') === 'thorn') { me.x = SK.thorn.x + 7; me.z = SK.thorn.z; }   // テスト用
 fine.update(me.x, me.z); me.y = ground(me.x, me.z);
 Y.x = me.x + 60; Y.z = me.z;

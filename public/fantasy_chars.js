@@ -326,3 +326,206 @@ export function makeYamane() {
   };
   return g;
 }
+
+// ---- R11〜R16 どうぶつキャラ ----
+// 4 本脚の付け根を作る(順に 前左・前右・後ろ左・後ろ右)。fill(b, cx, cz, sx) でその脚の箱を積む
+function legs4(part, body, hip, xs, zs, fill) {
+  const out = [];
+  for (const z of zs) for (const x of xs) out.push(part(body, [x, hip, z], (b) => fill(b, x, z, Math.sign(x))));
+  return out;
+}
+// 歩くとき対角の脚を同じ向きに振る(legs は 前左・前右・後ろ左・後ろ右)
+function swing(legs, w) { legs[0].rotation.x = w; legs[3].rotation.x = w; legs[1].rotation.x = -w; legs[2].rotation.x = -w; }
+
+/** R11 アグーの「トントン」(高さ約 0.6m・コック帽込み)。ちんすこうのかごを背負う。parts.tail がくるんと揺れる */
+export function makeTonton() {
+  const C = { fur: 0x2a2729, lite: 0x454044, pink: 0xa67572, white: 0xf5f2e8, red: 0xb84238, basket: 0xb6834c, cake: 0xe8c27a, eye: 0xf5f2e8 };
+  const { g, part } = rig(0.025, 1);
+  const body = part(null, [0, 0, 0], (b) => {
+    ell(b, 0, 9.5, 1, 5.5, 4.8, 8, (x, y, z) => (y > 12 ? C.lite : C.fur));
+    box(b, -3, 3, 3, 10, -10, -9, (x, y) => (y === 6 || y === 8 ? C.red : C.white));    // エプロン
+    box(b, -4, 4, 11, 12, -9, -7, C.red);                                               // 首のひも
+    box(b, -3.5, 3.5, 13, 17, -2, 3, (x, y, z) => (y > 15.5 ? C.cake : C.basket));      // かご(背中の真ん中に 1 つ)
+    for (let i = 0; i < 4; i++) box(b, -3 + i * 1.6, -2 + i * 1.6, 16, 18.5 + (i % 2), -1, 2, C.cake);
+  });
+  const head = part(body, [0, 12, -10], (b) => {
+    ell(b, 0, 12, -11, 4.6, 4.2, 4.2, C.fur);
+    box(b, -2, 2, 10, 13, -16, -14, C.pink); box(b, -1, 0, 11, 12, -16.5, -15.5, C.fur); box(b, 0.5, 1.5, 11, 12, -16.5, -15.5, C.fur);   // 鼻
+    for (const sx of [-1, 1]) {
+      box(b, sx * 2.2 - 0.6, sx * 2.2 + 0.6, 12.5, 14, -15, -14.4, C.eye); dot(b, sx * 2.2 - 0.5, 13, -15.4, 0x151515);
+      box(b, sx * 4 - 1.5, sx * 4 + 1.5, 14, 17.5, -11, -8, C.fur); box(b, sx * 4 - 1, sx * 4 + 1, 14, 16.5, -11.4, -10.6, C.pink);   // たれ耳
+    }
+    box(b, -3.5, 3.5, 16, 19, -13, -8, C.white); ell(b, 0, 21, -10.5, 4.2, 2.6, 3.6, C.white);   // コック帽
+  });
+  const legs = legs4(part, body, 5, [-2.8, 2.8], [-4.5, 6], (b, x, z) => { box(b, x - 1.3, x + 1.3, 0, 9, z - 1.3, z + 1.3, C.fur); box(b, x - 1.3, x + 1.3, 0, 1, z - 1.3, z + 1.3, C.lite); });
+  const tail = part(body, [0, 12, 9], (b) => { for (let t = 0; t < 5; t++) dot(b, 0, 12 + (t % 3) + (t > 2 ? 1 : 0), 9 + t * 0.7, C.fur); });
+  g.userData.parts = { body, head, legs, tail };
+  g.userData.anim = (t, walk) => {
+    swing(legs, walk ? Math.sin(t * 10) * 0.6 : 0);
+    tail.rotation.z = Math.sin(t * (walk ? 10 : 3)) * 0.4;
+    head.rotation.x = Math.sin(t * 1.5) * 0.05; body.position.y = walk ? Math.abs(Math.sin(t * 10)) * 0.015 : 0;
+  };
+  return g;
+}
+
+/** R12 ゾウの長老「パオ」(高さ約 2.8m・神殿込み)。長い白ひげ、背中に赤瓦の神殿、鼻先に水の光。parts.trunk / earL / earR が動く */
+export function makePao() {
+  const C = { skin: 0x7e8287, dark: 0x595d63, lite: 0xa8acb0, white: 0xf4f0e6, tile: 0xb84432, wood: 0xc9924a, glow: 0x5ce1ff };
+  const { g, part } = rig(0.075, 1);
+  const body = part(null, [0, 0, 0], (b) => {
+    ell(b, 0, 16, 1, 8, 7.2, 12, (x, y, z) => (y < 11 ? C.dark : rnd(x * 3 + y * 7 + z) > 0.8 ? C.dark : y > 20 ? C.skin : C.skin));
+    ell(b, 0, 21, -10, 5.6, 6, 5.2, C.skin);                                            // 頭
+    for (const sx of [-1, 1]) {
+      box(b, sx * 2.4 - 1.6, sx * 2.4 + 1.6, 23, 24, -15.5, -14.5, C.white);             // まゆ
+      box(b, sx * 2.4 - 0.5, sx * 2.4 + 0.5, 21.5, 22.5, -15.6, -15, 0x1c1c20);          // 目
+      box(b, sx * 3.2 - 0.5, sx * 3.2 + 0.5, 12.5, 16, -15.5, -14.5, C.white);           // 牙
+      box(b, sx * 3.2 - 0.5, sx * 3.2 + 0.5, 16, 17.5, -17.5, -15.5, C.white);
+    }
+    box(b, -2.5, 2.5, 11, 17, -16, -15, C.white); box(b, -1.5, 1.5, 9, 11, -16, -15, C.white);   // 長い白ひげ
+    box(b, -6, 6, 23, 24.5, -4, 5, C.wood); box(b, -5, 5, 24.5, 26, -3.5, 4.5, C.dark);  // 神殿の土台
+    for (const [x, z] of [[-4, -3], [3.5, -3], [-4, 4], [3.5, 4]]) box(b, x, x + 1, 26, 31, z, z + 1, C.wood);
+    box(b, -3.5, 3.5, 26, 30, -2.5, 3.5, 0xe9d9b0);                                     // しっくいの壁
+    for (let i = 0; i < 4; i++) box(b, -7 + i * 1.5, 7 - i * 1.5, 31 + i, 32 + i, -6 + i * 1.5, 7 - i * 1.5, C.tile);   // 赤瓦の屋根
+    box(b, -6, 6, 31, 32, -6, 7, C.tile);
+  });
+  const legs = legs4(part, body, 10, [-4.8, 4.8], [-7, 9], (b, x, z) => { box(b, x - 2.4, x + 2.4, 0, 15, z - 2.4, z + 2.4, (i, j) => (j < 1 ? C.lite : C.skin)); });
+  const trunk = part(body, [0, 20, -15], (b) => {
+    for (let t = 0; t < 10; t++) ell(b, 0, 20 - t * 1.6, -15.5 - Math.sin(t / 9 * 2.2) * 3, 2.2 - t * 0.1, 1.2, 1.5, C.skin);
+    ell(b, 0, 4.5, -20, 1.8, 1.8, 1.8, C.glow);                                         // 水の光
+  });
+  const ear = (sx) => part(body, [sx * 5, 22, -9], (b) => ell(b, sx * 9.5, 20, -8, 0.9, 5.5, 4.8, (x, y) => (y < 17 ? C.dark : C.lite)));
+  const earL = ear(-1), earR = ear(1); earL.rotation.y = -0.4; earR.rotation.y = 0.4;
+  const tail = part(body, [0, 20, 13], (b) => { for (let t = 0; t < 7; t++) dot(b, 0, 20 - t * 1.4, 13.5 + t * 0.2, C.dark); });
+  g.userData.parts = { body, legs, trunk, earL, earR, tail };
+  g.userData.anim = (t, walk) => {
+    swing(legs, walk ? Math.sin(t * 5) * 0.4 : 0);
+    trunk.rotation.x = Math.sin(t * 1.4) * 0.12; tail.rotation.z = Math.sin(t * 2.5) * 0.3;
+    earR.rotation.y = 0.4 + Math.sin(t * 2) * 0.12; earL.rotation.y = -earR.rotation.y;
+  };
+  return g;
+}
+
+/** R13 ホワイトライオンの騎士「シロガネ」(肩までの高さ約 1.2m)。淡い水色のたてがみと銀のよろい。parts.tail が揺れる */
+export function makeShirogane() {
+  const C = { fur: 0xf3efe6, shade: 0xd6cec2, glow: 0xddf2ff, mane: 0xa8c9e0, armor: 0xb8c2cc, dk: 0x6b7885, blue: 0x3b9ee8 };
+  const { g, part } = rig(0.06, 1);
+  const body = part(null, [0, 0, 0], (b) => {
+    ell(b, 0, 14, 3, 4.6, 5, 10, (x, y, z) => (y < 11 ? C.shade : C.fur));
+    ell(b, 0, 17, -6, 6.4, 7, 6, (x, y, z) => (rnd(x * 5 + y * 3 + z * 7) > 0.65 ? C.glow : C.mane));   // たてがみ(肩まで)
+    ell(b, 0, 19.5, -10, 5.6, 5.8, 4.2, (x, y, z) => (rnd(x * 9 + y + z * 5) > 0.7 ? C.glow : C.mane));
+    ell(b, 0, 18.5, -12.5, 3.4, 3.4, 2.8, C.fur);                                       // 顔
+    box(b, -2, 2, 15.5, 18.5, -17, -14, C.fur); box(b, -1, 1, 17, 18, -17.5, -16.5, C.dk);   // 口もと・鼻
+    for (const sx of [-1, 1]) {
+      box(b, sx * 1.9 - 0.7, sx * 1.9 + 0.7, 19, 20.3, -15.6, -15, C.blue);              // 目
+      box(b, sx * 4.4 - 1, sx * 4.4 + 1, 23.5, 25.5, -10, -9, C.fur);                    // 耳
+      ell(b, sx * 5.8, 17.5, -5, 2.3, 2.3, 3.2, C.armor); box(b, sx * 5.8 - 2, sx * 5.8 + 2, 14.5, 15, -7, -3, C.dk);   // 肩当て
+    }
+    box(b, -3, 3, 11.5, 16, -9.5, -8, C.armor); dot(b, -0.5, 13, -10, C.blue);           // 胸当てと宝石
+    dot(b, -0.5, 22.5, -14.5, C.blue);                                                   // 額飾り
+  });
+  const legs = legs4(part, body, 9, [-2.6, 2.6], [-4, 9], (b, x, z) => { box(b, x - 1.3, x + 1.3, 0, 13, z - 1.3, z + 1.3, (i, j) => (j < 1 ? C.shade : C.fur)); box(b, x - 1.7, x + 1.7, 2, 6, z - 1.7, z + 1.7, C.armor); });
+  const tail = part(body, [0, 15, 13], (b) => {
+    for (let t = 0; t < 8; t++) dot(b, 0, 15 + t * 0.2 - (t > 5 ? 0 : 0), 13 + t * 1.2, C.fur);
+    ell(b, 0, 16, 23.5, 1.6, 1.8, 2, C.mane);                                           // 水色の房
+  });
+  g.userData.parts = { body, legs, tail };
+  g.userData.anim = (t, walk) => {
+    swing(legs, walk ? Math.sin(t * 8) * 0.55 : 0);
+    tail.rotation.y = Math.sin(t * 2) * 0.35; body.position.y = Math.sin(t * 1.6) * 0.012;
+  };
+  return g;
+}
+
+/** R14 カバの「ドボン」(背中まで約 1.5m・木込み約 2.2m)。背中の小島に草と木。parts.jaw が開く(あくび) */
+export function makeDobon() {
+  const C = { skin: 0x9b868c, dark: 0x715e65, chin: 0xc99da6, mouth: 0xb5636e, grass: 0x5ca64a, soil: 0x7a563c, bubble: 0x9eebff, tooth: 0xf5f2e6 };
+  const { g, part } = rig(0.07, 1);
+  const body = part(null, [0, 0, 0], (b) => {
+    ell(b, 0, 12, 2, 8.5, 6.6, 13, (x, y, z) => (y < 8 ? C.chin : y < 10 ? C.skin : rnd(x * 3 + z * 5 + y) > 0.85 ? C.dark : C.skin));
+    ell(b, 0, 18.5, 1, 7.2, 1.6, 9, (x, y) => (y > 19 ? C.grass : C.soil));              // 背中の小島
+    box(b, -0.7, 0.7, 19, 26, 0, 1.4, C.soil); ell(b, 0, 28, 0.7, 5.5, 3.6, 5.5, C.grass);   // 木
+    ell(b, 0, 14, -14, 6.4, 5.2, 4, C.skin);                                            // 顔のつけね
+    for (const sx of [-1, 1]) { box(b, sx * 5 - 1, sx * 5 + 1, 19, 21, -14, -12, C.skin); box(b, sx * 3.5 - 1, sx * 3.5 + 1, 17.5, 19.5, -17, -15, C.skin); box(b, sx * 3.5 - 0.5, sx * 3.5 + 0.5, 17.5, 18.3, -17.4, -16.8, 0x1c1c20); }
+  });
+  const upper = part(body, [0, 11, -14], (b) => {
+    ell(b, 0, 14, -19, 6.2, 3.6, 6, C.skin);                                            // 上あご・口先
+    box(b, -4, 4, 11.5, 13, -24, -15, C.mouth);
+    for (const sx of [-1, 1]) { box(b, sx * 4 - 0.5, sx * 4 + 0.5, 10, 12, -23.5, -22.5, C.tooth); box(b, sx * 2 - 0.5, sx * 2 + 0.5, 12, 14.5, -25.5, -24.5, C.dark); }
+  });
+  const jaw = part(body, [0, 10, -14], (b) => {
+    box(b, -5, 5, 6, 10, -23, -14, C.chin); box(b, -4, 4, 9.5, 11, -22, -15, C.mouth);
+    for (const sx of [-1, 1]) box(b, sx * 3.5 - 0.5, sx * 3.5 + 0.5, 10, 12.5, -22.5, -21.5, C.tooth);   // 下の牙
+  });
+  const legs = legs4(part, body, 6, [-5, 5], [-8, 11], (b, x, z) => { box(b, x - 2.4, x + 2.4, 0, 10, z - 2.4, z + 2.4, (i, j) => (j < 1 ? C.dark : C.skin)); });
+  const tail = part(body, [0, 15, 15], (b) => box(b, -0.7, 0.7, 13, 16, 15, 17, C.dark));
+  g.userData.parts = { body, upper, jaw, legs, tail };
+  g.userData.anim = (t, walk) => {
+    swing(legs, walk ? Math.sin(t * 6) * 0.35 : 0);
+    jaw.rotation.x = -(walk ? 0.05 : Math.max(0, Math.sin(t * 0.9)) ** 2 * 0.55);       // 下あごが下に開く
+    upper.rotation.x = -jaw.rotation.x * 0.25;
+    tail.rotation.z = Math.sin(t * 6) * 0.3; body.position.y = Math.sin(t * 1.3) * 0.015;
+  };
+  return g;
+}
+
+/** R15 オオアリクイの「ナガシタ」(高さ約 1.2m・袋込み)。肩の黒い帯、背中に拾い物の袋。parts.tongue が伸び縮みする */
+export function makeNagashita() {
+  const C = { fur: 0x7d7368, band: 0x272423, edge: 0xefece4, dark: 0x544c44, tongue: 0xd97882, sack: 0xc4a273, rope: 0x6e472b };
+  const { g, part } = rig(0.045, 1);
+  const body = part(null, [0, 0, 0], (b) => {
+    ell(b, 0, 16, 1, 4.6, 5, 8, (x, y, z) => { const d = (y - 17) * 0.9 + (z + 3) * 0.8; return z < 3 && d > -1 && d < 3 ? (d > 1.8 || d < 0 ? C.edge : C.band) : C.fur; });   // 斜めの黒い帯
+    ell(b, 0, 14, 8, 4.4, 4.6, 4.6, C.dark);
+    for (let t = 0; t < 8; t++) ell(b, 0, 21 - t * 0.7, -6 - t * 1.5, 2.6 - t * 0.2, 2.4 - t * 0.2, 2.2, C.fur);   // 首〜細長い鼻先
+    box(b, -0.5, 0.5, 15.5, 16.3, -17.8, -17, 0x1c1c20);
+    dot(b, -1.5, 18, -9.5, 0x1c1c20); dot(b, 0.5, 18, -9.5, 0x1c1c20);                   // 目
+    ell(b, 0, 24, 3, 3.8, 3.4, 3.6, C.sack); ell(b, 0, 27, 3, 1.4, 1.4, 1.4, C.sack); box(b, -2, 2, 22, 23, 1.5, 4.5, C.rope);   // 背中の袋とひも
+    box(b, 3.5, 4.5, 11, 22, -5, -3, C.rope);
+  });
+  const legs = legs4(part, body, 11, [-3, 3], [-3, 9], (b, x, z) => {
+    if (z < 0) { box(b, x - 1.2, x + 1.2, 0, 15, z - 1.2, z + 1.2, (i, j) => (j < 3 ? C.band : C.edge)); box(b, x - 1.2, x + 1.2, 0, 1, z - 2.4, z - 1.2, C.edge); }   // 前足(爪)
+    else box(b, x - 1.6, x + 1.6, 0, 15, z - 1.6, z + 1.6, (i, j) => (j < 1 ? C.band : C.dark));
+  });
+  const tongue = part(body, [0, 15.5, -17], (b) => { box(b, -0.3, 0.3, 11, 15.5, -18.4, -17.6, C.tongue); box(b, -0.3, 0.3, 6, 11, -19.4, -18.6, C.tongue); });
+  const tail = part(body, [0, 16, 11], (b) => { for (let t = 0; t < 9; t++) ell(b, 0, 16 - t * 1.1, 12 + t * 1.4, 3.8 - t * 0.2, 2.8 - t * 0.1, 2.2, t % 2 ? C.dark : C.fur); });
+  g.userData.parts = { body, legs, tongue, tail };
+  g.userData.anim = (t, walk) => {
+    swing(legs, walk ? Math.sin(t * 7) * 0.45 : 0);
+    tongue.scale.set(1, 1, 0.2 + Math.max(0, Math.sin(t * 2.2)) * 0.9); tongue.rotation.x = Math.sin(t * 4) * 0.08;
+    tail.rotation.y = Math.sin(t * 1.8) * 0.2; body.position.y = Math.sin(t * 1.5) * 0.01;
+  };
+  return g;
+}
+
+/** R16 ワニの「ガブ」(体長約 3m・ランタン込み約 1.5m)。背中に渡し板とランタン。parts.jaw が開き、lantern が揺れる */
+export function makeGabu() {
+  const C = { skin: 0x5c6e45, dark: 0x3b482d, belly: 0xd9d2a8, tooth: 0xf5f2e6, plank: 0xa67548, rope: 0x52443a, glow: 0xffb942 };
+  const { g, part } = rig(0.068, 1);
+  const body = part(null, [0, 0, 0], (b) => {
+    ell(b, 0, 5, 2, 7, 3.6, 10, (x, y, z) => (y < 4 ? C.belly : (x + z) % 3 === 0 && y > 6 ? C.dark : C.skin));
+    ell(b, 0, 4.5, -11, 4.8, 2.6, 5, C.skin);                                           // 頭
+    box(b, -3, 3, 3.5, 6, -22, -14, C.skin);                                            // 口先(上あご)
+    box(b, -3, 3, 3, 3.5, -22, -14, C.tooth);
+    for (const sx of [-1, 1]) {
+      box(b, sx * 2.8 - 1, sx * 2.8 + 1, 7, 8.5, -13.5, -11.5, C.skin); box(b, sx * 2.8 - 0.6, sx * 2.8 + 0.6, 7.5, 8.2, -14, -13.4, 0x1c1c20);   // 目
+      box(b, sx * 2.8 - 1.2, sx * 2.8 + 1.2, 8.8, 9.5, -14, -13, C.dark);                // こまり眉(外側が下がる)
+      box(b, sx * 2 - 1, sx * 2 + 1, 9.5, 10.2, -14, -13, C.dark);
+    }
+    box(b, -7, 7, 8.5, 10, -2, 9, C.plank);                                             // 渡し板
+    for (const z of [-1.5, 8]) for (const sx of [-1, 1]) box(b, sx * 7 - 0.5, sx * 7 + 0.5, 3, 10, z, z + 1, C.rope);   // ロープ
+    box(b, -0.5, 0.5, 10, 20, 7, 8, C.rope);                                            // 支柱
+  });
+  const jaw = part(body, [0, 3, -14], (b) => { box(b, -3, 3, 1.5, 3.2, -21, -13, C.belly); });
+  const lantern = part(body, [0, 20, 7], (b) => {
+    box(b, -0.5, 0.5, 19, 20, 3, 8, C.rope); box(b, -0.5, 0.5, 18.5, 19.5, 3, 4, C.rope);
+    box(b, -1.5, 1.5, 14, 18.5, 2, 5, C.rope); box(b, -1, 1, 14.8, 17.7, 2.3, 4.7, C.glow);   // 枠と光
+  });
+  const legs = legs4(part, body, 4, [-5.5, 5.5], [-3, 8], (b, x, z) => { box(b, x - 1.6, x + 1.6, 0, 7, z - 1.6, z + 1.6, C.skin); box(b, x - 1.8, x + 1.8, 0, 1, z - 2.6, z + 1.6, C.dark); });
+  const tail = part(body, [0, 4, 11], (b) => { for (let t = 0; t < 7; t++) ell(b, 0, 3.6 - t * 0.2, 11 + t * 1.8, 3.2 - t * 0.35, 2.3 - t * 0.25, 1.4, t % 2 ? C.skin : C.dark); });
+  g.userData.parts = { body, jaw, legs, tail, lantern };
+  g.userData.anim = (t, walk) => {
+    swing(legs, walk ? Math.sin(t * 7) * 0.5 : 0);
+    jaw.rotation.x = -(Math.max(0, Math.sin(t * 1.1)) ** 3 * 0.18);
+    tail.rotation.y = Math.sin(t * (walk ? 7 : 1.6)) * 0.35; lantern.rotation.z = Math.sin(t * 2.3) * 0.08;
+  };
+  return g;
+}
