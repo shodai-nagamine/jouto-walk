@@ -8,6 +8,7 @@ import * as THREE from './lib/three.module.js';
 import { createKodomo } from './kodomo.js';
 import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
 import { createFineGround } from './fantasy_fine.js';
+import { buildEnden, buildShionari, PLACE_NAMES, GATE_SIGNS } from './fantasy_buildings.js';
 import { makeMamoru, makeGaju, makeHoho, makeBat, makeNusutton, makeKodoragon, makeYamidoraLight, KODORA, makeKuina, makeWashi, makeYamane } from './fantasy_chars.js';
 
 const Q = new URLSearchParams(location.search);
@@ -66,11 +67,16 @@ const me = { x: 0, z: 0, y: 0, vy: 0, air: false, yaw: 0, ph: 0, hearts: 3, inv:
 window.__load = { p: 15, next: 70 };   // ローディング画面の % 表示用
 const kodomo = createKodomo({
   scene, voxel: true, say: () => {},
+  skip: ['museum', 'kaizoku'], signs: GATE_SIGNS,   // 建物は fantasy_buildings.js で物語の姿に建てかえる
   addSolid(cx, cz, w, d, yaw, top) { solids.push({ cx, cz, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), top: top ?? Infinity }); },
   maxAniso: renderer.capabilities.getMaxAnisotropy(),
   getPlayer: () => me,
 });
+for (const z of kodomo.zones) if (PLACE_NAMES[z.id]) z.name = PLACE_NAMES[z.id];   // 設定シート P03〜P10 の名前
 await kodomo.load();
+const BLD = kodomo.buildings();
+const enden = BLD.museum ? buildEnden(scene, BLD.museum, kodomo.groundAt) : null;
+if (BLD.kaizoku) buildShionari(scene, BLD.kaizoku);
 window.__load = { p: 70, next: 92 };
 const B = kodomo.bounds();
 // 足元 56m は 1m・25cm 刻みの細かい地形(fantasy_fine.js)、その外はこどもの国の 2m・50cm の箱
@@ -867,6 +873,7 @@ renderer.setAnimationLoop((now) => {
   sun.target.position.copy(focus);
   sun.position.set(focus.x - 220, focus.y + 160, focus.z - 120);
   kodomo.step(dt, now, true);
+  enden?.update(now / 1000);
   if (toastT > 0 && (toastT -= dt) <= 0) $('toast').style.opacity = 0;
   renderer.render(scene, camera);
 });

@@ -56,6 +56,10 @@ export function createKodomo(ctx) {
   const { scene, addSolid, say, getPlayer, maxAniso } = ctx;
   // voxel: true なら、地形・木・建物・柵・動物を細かい箱で組む(kodomo-voxel.html 用)
   const VOX = !!ctx.voxel;
+  // 別ページ(りゅうたま等)向け: skip に 'museum' / 'kaizoku' を入れると建物の見た目だけ建てない(当たりは残す)。
+  // signs で看板の文字を差し替えられる。建物の位置と形は buildings() で受け取れる。どちらも省けば今まで通り
+  const SKIP = new Set(ctx.skip ?? []), SIGNS = ctx.signs ?? {};
+  const BLD = {};
   const VC = 2, VH = 0.5;        // 地形の箱: 横 2m・高さ 0.5m 刻み
   let D = null;                 // kodomo.json
   let T = null;                 // { x0, z0, cell, nx, nz, h:Float32Array }
@@ -520,6 +524,8 @@ export function createKodomo(ctx) {
    * 中は大きな螺旋階段で斜面の下へ 3 層あるので、下り斜面側には下の階の窓の帯が出る。
    */
   function voxelMuseum(cx, cz, y0, R = 17) {
+    BLD.museum = { cx, cz, y0, R };
+    if (SKIP.has('museum')) { museumSolids(cx, cz, y0, R); return; }
     const s = 0.25, vb = new VoxelBuilder(s, [cx, y0, cz]);
     const N = Math.ceil((R + 2) / s);
     let lowest = y0;
@@ -587,7 +593,10 @@ export function createKodomo(ctx) {
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(7, 2.2), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
     sign.position.set(cx, y0 + 5.6, cz + R - 0.45); group.add(sign);
-    // 当たり判定: 円を 20 枚の板で囲む
+    museumSolids(cx, cz, y0, R);
+  }
+  /** 当たり判定: 円を 20 枚の板で囲む */
+  function museumSolids(cx, cz, y0, R) {
     for (let a = 0; a < 20; a++) {
       const t = (a + 0.5) / 20 * Math.PI * 2, r = R - 1.5;
       addSolid(cx + Math.sin(t) * r, cz + Math.cos(t) * r, r * Math.PI * 2 / 20 + 0.3, 0.6, t + Math.PI / 2, y0 + 7.4, 'kodomo');
@@ -610,6 +619,14 @@ export function createKodomo(ctx) {
    * 屋上の手すりとピンクの骨組み、壁の大きな看板。西の角には太い丸柱と弧を描くひさしの玄関がある。
    */
   function voxelKaizoku(pts, lo) {
+    BLD.kaizoku = { pts, lo };
+    if (SKIP.has('kaizoku')) {
+      for (let i = 0; i < pts.length; i++) {
+        const [px, pz] = pts[i], [qx, qz] = pts[(i + 1) % pts.length];
+        addSolid((px + qx) / 2, (pz + qz) / 2, 0.3, Math.hypot(qx - px, qz - pz), Math.atan2(qx - px, qz - pz), lo + 10.5, 'kodomo');
+      }
+      return;
+    }
     const s = 0.5, vb = new VoxelBuilder(s, [0, lo, 0]);
     const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
     const FL = 7, NF = 3, top = FL * NF;   // 1 階 3.5m × 3
@@ -775,7 +792,7 @@ export function createKodomo(ctx) {
     const g = new THREE.Group(); g.add(m);
     // 看板の文字(両面)
     for (const side of [1, -1]) {
-      const t = textPlane([['沖縄こどもの国', 40], ['Okinawa Zoo & Museum', 28]], 8, 1.0, '#fff1d6');
+      const t = textPlane(SIGNS.arch ?? [['沖縄こどもの国', 40], ['Okinawa Zoo & Museum', 28]], 8, 1.0, '#fff1d6');
       t.position.set(0, H * s - 0.6, side * 0.62); t.rotation.y = side > 0 ? 0 : Math.PI; g.add(t);
     }
     // 梁の上の動物の像(ゾウ・キリン・ライオン・ウサギ・ワシ。実物より小さく)
@@ -814,7 +831,7 @@ export function createKodomo(ctx) {
     }
     const m = new THREE.Mesh(vb.build(0.03), voxelMat);
     m.castShadow = m.receiveShadow = true; group.add(m);
-    const logo = textPlane([['OKINAWA ZOO & MUSEUM', 30], ['沖縄こどもの国', 64]], 9, 2.4, '#55606a');
+    const logo = textPlane(SIGNS.gatehouse ?? [['OKINAWA ZOO & MUSEUM', 30], ['沖縄こどもの国', 64]], 9, 2.4, '#55606a');
     logo.position.set(gx - 0.05, y0 + 4.6, gz); logo.rotation.y = -Math.PI / 2; group.add(logo);
     // 壁(アーチの間の柱)だけ当たり判定
     for (const k of [-0.75, -0.25, 0.25, 0.75].map((f) => f * 10)) addSolid(gx + 3, gz + k, 6, 2.2, 0, y0 + 8, 'kodomo');
@@ -1018,7 +1035,7 @@ export function createKodomo(ctx) {
   }
 
   return {
-    load, groundAt, contains, step, group, zones: ZONES, animals: () => animals, museum: () => museumAt(),
+    load, groundAt, contains, step, group, zones: ZONES, buildings: () => BLD, animals: () => animals, museum: () => museumAt(),
     bounds: () => B,
     mapImage: () => mapCanvas,
     entrance: () => ZONES[0].gate ?? null,
