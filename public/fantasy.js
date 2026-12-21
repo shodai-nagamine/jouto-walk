@@ -5,6 +5,7 @@
 // こどもの国のページ(kodomo-voxel.html / kodomo_voxel.js)は変えずに、kodomo.js の voxel モードを借りる。
 // テスト用: ?eggs=6(たまごを持った状態で始める)、?ride(すぐ竜に乗る)、?skip(タイトルを飛ばす)
 import * as THREE from './lib/three.module.js';
+import { VoxelBuilder, voxelMat, hash3 } from './voxel.js';
 import { createKodomo } from './kodomo.js';
 import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
 import { createFineGround } from './fantasy_fine.js';
@@ -65,6 +66,7 @@ function hurtFlash() { $('flash').style.opacity = 0.45; setTimeout(() => ($('fla
 // ------------------------------------------------ 舞台(こどもの国のボクセル地形)
 const solids = [];
 const me = { x: 0, z: 0, y: 0, vy: 0, air: false, yaw: 0, ph: 0, hearts: 3, inv: 0 };
+const SK = { dj: false, shisa: false, shield: 0, bonus: 0 };   // スキル(仕様書 S02・S03)と ★ の数
 window.__load = { p: 15, next: 70 };   // ローディング画面の % 表示用
 const kodomo = createKodomo({
   scene, voxel: true, say: () => {},
@@ -82,7 +84,10 @@ window.__load = { p: 70, next: 92 };
 const B = kodomo.bounds();
 // 足元 56m は 1m・25cm 刻みの細かい地形(fantasy_fine.js)、その外はこどもの国の 2m・50cm の箱
 const fine = createFineGround({ kodomo, scene });
-const ground = (x, z) => fine.groundAt(x, z) ?? kodomo.groundAt(Math.min(B.maxx - 0.5, Math.max(B.minx + 0.5, x)), Math.min(B.maxz - 0.5, Math.max(B.minz + 0.5, z))) ?? 0;
+const PLAT = [];   // 乗れる台(ひみつの岩など): { x, z, r, top }
+const platAt = (x, z) => PLAT.reduce((m, p) => (Math.hypot(x - p.x, z - p.z) < p.r ? Math.max(m, p.top) : m), -Infinity);
+const ground = (x, z) => Math.max(platAt(x, z), groundBase(x, z));
+const groundBase = (x, z) => fine.groundAt(x, z) ?? kodomo.groundAt(Math.min(B.maxx - 0.5, Math.max(B.minx + 0.5, x)), Math.min(B.maxz - 0.5, Math.max(B.minz + 0.5, z))) ?? 0;
 const MID = { x: (B.minx + B.maxx) / 2, z: (B.minz + B.maxz) / 2 };
 const temple = kodomo.museum();
 temple.y = ground(temple.x, temple.z);
@@ -161,7 +166,11 @@ for (const k of ['up', 'down', 'boost']) {
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => (hold[k] = false));
 }
 $('jump').addEventListener('pointerdown', (e) => { e.preventDefault(); jump(); });
-function jump() { if (ST.mode === 'walk' && !me.air) { me.vy = 5.6; me.air = true; } }
+function jump() {
+  if (ST.mode !== 'walk') return;
+  if (!me.air) { me.vy = me.mount ? 6.2 : 5.6; me.air = true; me.dj2 = false; }
+  else if (SK.dj && !me.dj2) { me.vy = 5.8; me.dj2 = true; burst(me.x, me.y + 0.5, me.z, 0xf6f0ff, 14, 0.6); }   // S02 2段ジャンプ(風の羽)
+}
 
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 const pad = $('pad'), knob = $('knob');
@@ -229,6 +238,7 @@ function showButtons() {
   const walk = ST.mode === 'walk', fly = ST.mode === 'fly';
   $('jump').style.display = walk ? 'block' : 'none';
   $('hako').style.display = walk ? 'block' : 'none';
+  $('mount').style.display = walk && SK.shisa ? 'block' : 'none';
   for (const k of ['up', 'down']) $(k).style.display = fly ? 'block' : 'none';
   $('boost').style.display = fly || walk ? 'block' : 'none';   // ダッシュは歩きでも飛行でも
   pad.style.display = walk || fly ? 'block' : 'none';
@@ -238,7 +248,7 @@ function showButtons() {
 function stat() {
   const h = '❤️'.repeat(me.hearts) + '🤍'.repeat(3 - me.hearts);
   const r = rings.filter((x) => x.got).length;
-  $('stat').textContent = ST.mode === 'walk' || ST.mode === 'hatch' ? `${h}　🥚 ${eggCount}/6` : `🐉 ヒカリ　⭐ ${r}/${rings.length}`;
+  $('stat').textContent = ST.mode === 'walk' || ST.mode === 'hatch' ? `${h}　🥚 ${eggCount}/6${SK.bonus ? `　★ ${SK.bonus}/2` : ''}${SK.dj ? '　🪽' : ''}${SK.shisa ? '　🦁' : ''}` : `🐉 ヒカリ　⭐ ${r}/${rings.length}`;
 }
 
 // ------------------------------------------------ 歩く
@@ -250,6 +260,7 @@ function collide(r = 0.3) {
     const lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
     const px = b.hw + r - Math.abs(lx), pz = b.hd + r - Math.abs(lz);
     if (px <= 0 || pz <= 0) continue;
+    if (b.thorn && me.mount) { breakThorn(b); continue; }   // シーサーなら茂みを突っ切る
     let nx = 0, nz = 0;
     if (px < pz) nx = Math.sign(lx) * px; else nz = Math.sign(lz) * pz;
     me.x += nx * b.c + nz * b.s; me.z += -nx * b.s + nz * b.c;
@@ -272,7 +283,7 @@ function stepWalk(dt) {
     const c = Math.cos(view.yaw), sn = Math.sin(view.yaw);
     const wx = (fx * c + fz * sn) / L, wz = (-fx * sn + fz * c) / L;
     // ダッシュ(ボタン長押し / Shift)は 8m/s。クイナ走り(R08)でさらに速くなる
-    const v = (dash ? 8 : run ? 4.2 : 2) * (me.boost > 0 ? 1.6 : 1) * (dash ? 1 : k) * dt;
+    const v = (dash ? 8 : run ? 4.2 : 2) * (me.mount ? 1.25 : 1) * (me.boost > 0 ? 1.6 : 1) * (dash ? 1 : k) * dt;
     me.dash = dash;
     if (dash && !me.air && (me.dustT = (me.dustT ?? 0) - dt) < 0) { me.dustT = 0.12; burst(me.x - wx * 0.5, me.y + 0.1, me.z - wz * 0.5, 0xd8c8a0, 3); }
     me.x += wx * v; me.z += wz * v;
@@ -293,8 +304,9 @@ function stepWalk(dt) {
     P.legL.rotation.x = 0.5; P.legR.rotation.x = -0.3; P.armL.rotation.x = -2.6; P.cape.rotation.x = 0.9;
   } else if (gy < me.y - 0.6) { me.air = true; me.vy = 0; }
   else me.y += (gy - me.y) * Math.min(1, dt * 14);
-  hero.position.set(me.x, me.y, me.z);
+  hero.position.set(me.x, me.y + (me.mount ? 1.05 : 0), me.z);
   hero.rotation.y += angleDiff(me.yaw, hero.rotation.y) * Math.min(1, dt * 10);
+  stepMount(dt, L);
   hero.visible = me.inv <= 0 || Math.floor(me.inv * 10) % 2 === 0;
   me.inv -= dt;
 
@@ -403,6 +415,9 @@ function stepFire(dt) {
   }
 }
 function hurt(from) {
+  if (me.mount && SK.shield <= 0) {   // S03 シーサーは火の玉を 1 回防ぐ(20 秒で戻る)
+    SK.shield = 20; me.inv = 1.2; burst(me.x, me.y + 1, me.z, 0xffd24c, 30, 1.2); say('マモルが火の玉をはね返した！(20 秒後にまた守れる)', 3); return;
+  }
   me.hearts--; me.inv = 1.6; hurtFlash();
   const d = Math.hypot(me.x - from.x, me.z - from.z) || 1;
   me.x += (me.x - from.x) / d * 2; me.z += (me.z - from.z) / d * 2; me.vy = 4; me.air = true;
@@ -564,12 +579,14 @@ function npc(g, x, z, r, talk) {
 // R01 シーサーのマモル: 神殿の門番。近づくとハートを満タンにしてくれる
 const mamoru = npc(makeMamoru(), temple.x - 7, temple.z + 21, 5, (n) => {
   if (!n.met) return 'わしはマモル、神殿の門番じゃ。たまご 6 つを森から連れて帰っておくれ';
+  if (!SK.shisa && eggCount >= 3) { unlock('shisa'); return 'たまごを 3 つも！ よし、わしの背に乗るがよい。茂みも突っ切り、火の玉も一度ははね返してやろう(🦁 ボタン)'; }
   if (me.hearts < 3) { me.hearts = 3; stat(); burst(me.x, me.y + 1, me.z, 0xff8a8a, 20); return 'けがをしておるな。ほれ、元気を分けてやろう(ハート満タン)'; }
   if (eggCount === 6) return 'よくぞ集めた！神殿の前へ進むのじゃ';
   return `あと ${6 - eggCount} こじゃ。カゲコウモリは上から踏めば追い払えるぞ`;
 });
 // R03 フクロウ博士ホーホー: たまごの図鑑
 const hoho = npc(makeHoho(), temple.x + 7, temple.z + 21, 5, () => {
+  if (!SK.dj && eggCount >= 2) { unlock('dj'); return 'ホー、たまごを 2 つ。ごほうびに「風の羽」を授けよう。空中でもう一度ジャンプできるぞ(2段ジャンプ)'; }
   const got = eggs.map((e, i) => (e.got ? KODORA[KTYPES.at(i)].name : null)).filter(Boolean);
   return got.length ? `ホー、図鑑によれば ${got.join('・')} が生まれるたまごじゃ。あと ${6 - got.length} こ` : 'ホー。赤は火、青は水、緑は森、紫は星、橙は砂、白は雲の子竜のたまごじゃよ';
 });
@@ -676,6 +693,81 @@ function stepHelpers(dt, t) {
   }
   yamane.g.userData.anim(t, yamane.moving);
 }
+
+// ------------------------------------------------ スキルとギミック(仕様書 GDD の S02・S03、鍵と扉)
+// S02 2段ジャンプ: ホーホーにたまご 2 こで。S03 シーサーに乗る: マモルにたまご 3 こで。
+// 扉: 2段ジャンプでしか届かない「ひみつの岩」、シーサーでしか通れない「イバラの茂み」。その先に ★ ひみつのたまご
+function unlock(k) {
+  SK[k] = true; stat(); showButtons();
+  burst(me.x, me.y + 1.5, me.z, k === 'dj' ? 0xf6f0ff : 0xffb43a, 40, 1.4);
+}
+const mountG = makeMamoru(); mountG.scale.multiplyScalar(1.6); mountG.visible = false; scene.add(mountG);
+$('mount').addEventListener('click', () => {
+  me.mount = !me.mount; mountG.visible = me.mount;
+  $('mount').textContent = me.mount ? 'おりる' : '🦁 乗る';
+  say(me.mount ? 'マモルに乗った！イバラの茂みも突っ切れる' : 'マモルからおりた', 2);
+});
+function stepMount(dt, L) {
+  SK.shield = Math.max(0, SK.shield - dt);
+  if (!me.mount) return;
+  mountG.position.set(me.x, me.y, me.z); mountG.rotation.y = hero.rotation.y;
+  mountG.userData.anim(performance.now() / 1000, false);
+  mountG.position.y += Math.abs(Math.sin(me.ph * 0.8)) * 0.15 * Math.min(1, L);
+}
+// ひみつのたまご(★、金色)
+const bonusEggs = [];
+function bonusEgg(x, z, y) {
+  const g = new THREE.Group(), egg = makeEgg(0xffd24c, 0xffffff); egg.position.y = 0.6; g.add(egg);
+  g.position.set(x, y, z); scene.add(g); bonusEggs.push({ g, egg, x, z, got: false });
+}
+// 扉 1: ひみつの岩(高さ 2m。ふつうのジャンプは 1.2m、2段ジャンプで 2.4m)
+{
+  const p = zoneAt('pond', 0.82, 0.25), r = 2.2, base = groundBase(p.x, p.z), top = base + 2.0;
+  const vb = new VoxelBuilder(0.25, [p.x, base, p.z]);
+  for (let i = -10; i < 10; i++) for (let k = -10; k < 10; k++) {
+    const d = Math.hypot(i + 0.5, k + 0.5) * 0.25; if (d > r) continue;
+    for (let j = -4; j < 8; j++) vb.set(i, j, k, j === 7 ? 0x8a9a6a : (hash3(i >> 1, j >> 1, k >> 1) < 0.5 ? 0x9a948a : 0x7e786e));
+  }
+  const m = new THREE.Mesh(vb.build(0.06), voxelMat); m.castShadow = m.receiveShadow = true; scene.add(m);
+  PLAT.push({ x: p.x, z: p.z, r, top });
+  for (let a = 0; a < 8; a++) solids.push({ cx: p.x + Math.sin(a / 8 * 6.28) * (r - 0.4), cz: p.z + Math.cos(a / 8 * 6.28) * (r - 0.4), hw: 0.9, hd: 0.4, c: Math.cos(a / 8 * 6.28), s: Math.sin(a / 8 * 6.28), top: top - 0.05 });
+  bonusEgg(p.x, p.z, top);
+  SK.rock = p;
+}
+// 扉 2: イバラの茂み(輪になって、まん中のたまごを守る)
+const thorns = [];
+{
+  const p = zoneAt('farm', 0.15, 0.85), R = 4;
+  for (let a = 0; a < 14; a++) {
+    const t = a / 14 * Math.PI * 2, x = p.x + Math.sin(t) * R, z = p.z + Math.cos(t) * R, y = groundBase(x, z);
+    const vb = new VoxelBuilder(0.25, [x, y, z]);
+    for (let i = -4; i < 4; i++) for (let k = -4; k < 4; k++) for (let j = 0; j < 7; j++) {
+      const h = hash3(i + a * 9, j, k); if (Math.hypot(i + 0.5, k + 0.5, (j - 3) * 0.9) > 4 || h < 0.25) continue;
+      vb.set(i, j, k, h > 0.93 ? 0xc8325a : h > 0.5 ? 0x3a5a2a : 0x5a3a2a);   // とげの枝と赤い実
+    }
+    const m = new THREE.Mesh(vb.build(0.08), voxelMat); m.castShadow = true; scene.add(m);
+    const b = { cx: x, cz: z, hw: 1.0, hd: 1.0, c: Math.cos(t), s: Math.sin(t), top: Infinity, thorn: true, mesh: m };
+    solids.push(b); thorns.push(b);
+  }
+  bonusEgg(p.x, p.z, groundBase(p.x, p.z));
+  SK.thorn = p;
+}
+function breakThorn(b) {
+  b.broken = true; b.mesh.visible = false; b.top = -Infinity;
+  burst(b.cx, ground(b.cx, b.cz) + 0.8, b.cz, 0x3a5a2a, 18, 0.9);
+}
+function stepBonus(dt, t) {
+  for (const e of bonusEggs) {
+    if (e.got) continue;
+    e.egg.rotation.y = t * 1.5; e.egg.position.y = 0.6 + Math.sin(t * 2) * 0.1;
+    if (ST.mode === 'walk' && Math.hypot(me.x - e.x, me.z - e.z) < 1.3 && Math.abs(me.y - e.g.position.y) < 1.6) {
+      e.got = true; e.g.visible = false; SK.bonus++; stat();
+      burst(e.x, e.g.position.y + 0.6, e.z, 0xffd24c, 40, 1.4);
+      say(`★ ひみつのたまごを見つけた！(${SK.bonus}/2)`, 3);
+    }
+  }
+}
+if (Q.has('skills')) { SK.dj = SK.shisa = true; }   // テスト用: 2段ジャンプとシーサーを最初から
 
 // R04 カゲコウモリ(3 匹): 近づくと追ってくる。触られるとたまごを 1 つ元の場所へ戻される。上から踏めば追い払える
 const bats = ['hunter', 'satoyama', 'lion'].map((id, i) => {
@@ -828,6 +920,8 @@ function placeAtGate() {
   me.y = ground(me.x, me.z); me.air = false; me.vy = 0;
 }
 placeAtGate();
+if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns };   // テスト用
+if (Q.get('at') === 'rock') { me.x = SK.rock.x + 5; me.z = SK.rock.z; } else if (Q.get('at') === 'thorn') { me.x = SK.thorn.x + 7; me.z = SK.thorn.z; }   // テスト用
 fine.update(me.x, me.z); me.y = ground(me.x, me.z);
 Y.x = me.x + 60; Y.z = me.z;
 if (Q.has('eggs')) { const n = Math.min(6, +Q.get('eggs') || 6); for (const e of eggs.slice(0, n)) { e.got = true; e.g.visible = false; } eggCount = n; }
@@ -854,7 +948,7 @@ renderer.setAnimationLoop((now) => {
     me.lastV = dt > 0 ? [(me.x - px) / dt, (me.z - pz) / dt] : [0, 0];
   } else if (ST.mode === 'hatch') stepHatch(dt, t);
   else stepFly(dt, t);
-  stepNpcs(dt, t); stepHelpers(dt, t); stepBabies(dt, t);
+  stepNpcs(dt, t); stepHelpers(dt, t); stepBonus(dt, t); stepBabies(dt, t);
   if (playing) { stepYami(dt, t); stepFire(dt); stepBats(dt, t); stepNus(dt, t); } else { yami.position.set(Y.x, Y.y, Y.z); animateDragon(yami, t, 0.8); }
   stepSparks(dt);
   stepCompass();
