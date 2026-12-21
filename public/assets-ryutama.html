@@ -32,6 +32,7 @@ const card = (a, host, canvas) => {
   const d = document.createElement('div'); d.className = 'card';
   if (canvas) d.append(canvas);
   d.insertAdjacentHTML('beforeend', `<div><span class="id">${a.id}</span> <b>${a.name}</b></div>`
+    + (a.species ? `<p>種族: ${a.species.name}${a.kin ? `　仲間: ${a.kin.map((k) => k.name).join('・')}` : ''}</p>` : '')
     + `<p>${a.motif ?? a.yomi ?? ''}${a.original ? `(元: ${a.original})` : ''}</p><p>${a.role ?? a.note ?? ''}</p>`
     + `<p class="st">${a.status === 'design' ? 'デザイン画待ち' : a.kind === 'character' ? `暮らす場所: ${a.home}` : a.kind === 'building' ? '建物' : 'エリア'}</p>`);
   host.append(d);

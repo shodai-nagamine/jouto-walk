@@ -701,10 +701,25 @@ for (const [n, id] of [[tonton, 'R11'], [pao, 'R12'], [shirogane, 'R13'], [dobon
   const { roam: r = 6, spd = 1 } = asset(id).params; Object.assign(n, { roam: r, spd, ownAnim: true });
 }
 const animals16 = [tonton, pao, shirogane, dobon, nagashita, gabu];
+// 同じ種族の仲間(アセットの kin)。見た目はリーダーの make を色味・大きさ違いで使い回し、リーダーの暮らす場所のまわりを歩く
+const kinNpcs = [];
+for (const [lead, id] of [[mamoru, 'R01'], [gaju, 'R02'], [hoho, 'R03'], [kuina, 'R08'], [washi, 'R09'], [yamane, 'R10'],
+  [tonton, 'R11'], [pao, 'R12'], [shirogane, 'R13'], [dobon, 'R14'], [nagashita, 'R15'], [gabu, 'R16']]) {
+  const A = asset(id);
+  (A.kin ?? []).forEach((k, i) => {
+    const g = A.make(); g.scale.multiplyScalar(k.scale ?? 1);
+    if (k.tint) g.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.setHex(k.tint); } });
+    const a = (i + 1) * 2.1 + id.length, r = 4 + i * 2, hx = lead.home.x + Math.cos(a) * r, hz = lead.home.z + Math.sin(a) * r;
+    const n = npc(g, hx, hz, Math.max(2.5, (A.params.talkR ?? 3) * (k.scale ?? 1)), () => `【${k.name}・${A.species.name}】${k.talk}`);
+    Object.assign(n, { roam: Math.max(5, A.params.roam ?? 6), spd: (A.params.spd ?? 1) * (k.scale < 0.8 ? 1.3 : 1), ownAnim: true, talkAnim: ['R01', 'R02', 'R03'].includes(id), kin: k });
+    kinNpcs.push(n);
+  });
+}
 
 function stepHelpers(dt, t) {
   me.water = Math.max(0, (me.water ?? 0) - dt);
   for (const n of animals16) n.g.userData.anim(t, n.moving);
+  for (const n of kinNpcs) n.g.userData.anim(t, n.talkAnim ? n.talkT > 0 : n.moving);
   me.boost = Math.max(0, (me.boost ?? 0) - dt); me.guard = Math.max(0, (me.guard ?? 0) - dt);
   kuina.g.userData.anim(t, kuina.move(dt));
   // ワシノスケ: 見張り中は主人公の上を回る。それ以外は木の上
@@ -949,7 +964,7 @@ function placeAtGate() {
   me.y = ground(me.x, me.z); me.air = false; me.vy = 0;
 }
 placeAtGate();
-if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns, animals16 };   // テスト用
+if (Q.has('debug')) window.__ryu = { me, SK, view, bonusEggs, thorns, animals16, kinNpcs };   // テスト用
 if (Q.get('at') === 'rock') { me.x = SK.rock.x + 5; me.z = SK.rock.z; } else if (Q.get('at') === 'thorn') { me.x = SK.thorn.x + 7; me.z = SK.thorn.z; }   // テスト用
 fine.update(me.x, me.z); me.y = ground(me.x, me.z);
 Y.x = me.x + 60; Y.z = me.z;
@@ -968,7 +983,7 @@ if (Q.has('skip') || Q.has('ride')) begin();
 // ------------------------------------------------ 描画
 let prev = performance.now();
 renderer.setAnimationLoop((now) => {
-  const dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  const dt = Math.max(0, Math.min(0.05, (now - prev) / 1000)); prev = now;   // rAF の時刻が prev より前のことがある
   const t = now / 1000;
   const playing = $('title').style.display === 'none';
   const px = me.x, pz = me.z;
