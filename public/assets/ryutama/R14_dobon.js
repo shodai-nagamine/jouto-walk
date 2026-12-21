@@ -1,10 +1,11 @@
+import { makeDobon } from '../../fantasy_chars.js';
 // R14 ドボン: キャラクターのアセット(見た目の作り方 + 設定の要点 + ゲームでの数値)。
 // 設定の詳細は Doc「りゅうたま キャラクターと森の暮らし」、仕様は「りゅうたま 仕様書(GDD)」。
 export default {
   id: 'R14', kind: 'character', name: 'ドボン', motif: 'カバ',
-  role: '役割は仕様書で検討中',
+  role: '池のぬたばで暮らすのんびり屋。いつか背中に乗せて池を渡す(予定)',
   home: 'savanna',            // ふだん暮らすエリア(kodomo.js のゾーン id)
-  params: {},
-  status: 'design',        // game = ゲームに入っている / design = デザイン画待ち
-  make: null,             // THREE.Group を返す(userData.anim(t, flag) で動く)
+  params: {"roam": 5, "spd": 0.5, "talkR": 4},
+  status: 'game',        // game = ゲームに入っている / design = デザイン画待ち
+  make: makeDobon,             // THREE.Group を返す(userData.anim(t, flag) で動く)
 };
