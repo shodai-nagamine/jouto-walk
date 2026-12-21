@@ -26,7 +26,7 @@
   };
   // 星と丘(ずっと同じ並び)
   const stars = Array.from({ length: 40 }, (_, i) => [(i * 73) % W, (i * 37) % (GY - 40)]);
-  // 森: 奥(ゆっくり)と手前(速め)の2列の木。丸い木(ガジュマル風)ととがった木(マツ風)をまぜる
+  // 森: 奥(ゆっくり)と手前(速め)の2列の木。モノトーンの影絵。丸い木(ガジュマル風)ととがった木(マツ風)をまぜる
   const farTrees = Array.from({ length: 14 }, (_, i) => ({ x: i * 26, h: 26 + ((i * 29) % 5) * 6, kind: (i * 7) % 3 }));
   const nearTrees = Array.from({ length: 8 }, (_, i) => ({ x: i * 44, h: 34 + ((i * 17) % 4) * 7, kind: (i * 5) % 3 }));
   function tree(x, base, h, kind, leaf, trunk) {
@@ -58,8 +58,8 @@
     for (const [x, y] of stars) px(x, y, 0.5, 0.5, (Math.floor(t * 3 + x) % 5) ? '#fff6d0' : '#fff6d055');
     px(W - 170, 14, 5, 5, '#fff0c8');                                     // 月
     // 森(奥の木はゆっくり、手前の木は速めに流れる)
-    for (const tr of farTrees) tree(wrap(tr.x, 0.25, 14 * 26), GY, tr.h, tr.kind, '#3b3a6e', '#2e2a52');
-    for (const tr of nearTrees) tree(wrap(tr.x, 0.55, 8 * 44), GY, tr.h, tr.kind, '#24503a', '#3a2a22');
+    for (const tr of farTrees) tree(wrap(tr.x, 0.25, 14 * 26), GY, tr.h, tr.kind, '#5c5a64', '#5c5a64');
+    for (const tr of nearTrees) tree(wrap(tr.x, 0.55, 8 * 44), GY, tr.h, tr.kind, '#2c2b31', '#2c2b31');
     // 地面のブロック
     for (let x = -((scroll) % 16); x < W; x += 16) {
       g.fillStyle = '#4f8a3a'; g.fillRect(x, GY, 16, 6);

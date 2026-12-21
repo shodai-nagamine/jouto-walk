@@ -158,7 +158,7 @@ function jump() { if (ST.mode === 'walk' && !me.air) { me.vy = 5.6; me.air = tru
 
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 const pad = $('pad'), knob = $('knob');
-const view = { yaw: 0, pitch: 0.38, dist: 9 };
+const view = { yaw: 0, pitch: 0.38, dist: 9, hako: false, hyaw: 0.6, hpitch: 0.85, hdist: 0 };
 const ptrs = new Map();
 let last = null;
 const el = renderer.domElement;
@@ -195,15 +195,23 @@ el.addEventListener('pointermove', (e) => {
   const cx = P.reduce((s, p) => s + p.clientX, 0) / P.length, cy = P.reduce((s, p) => s + p.clientY, 0) / P.length;
   const span = P.length > 1 ? Math.hypot(P[0].clientX - P[1].clientX, P[0].clientY - P[1].clientY) : 0;
   if (last && last.n === P.length) {
-    if (P.length > 1 && last.span) view.dist = clampDist(view.dist * last.span / span);
+    if (view.hako) {   // 箱庭ビュー: 公園全体をまわして見る
+      if (P.length > 1 && last.span) view.hdist = Math.min(hakoFar * 1.8, Math.max(hakoFar * 0.25, view.hdist * last.span / span));
+      else if (P.length === 1) { view.hyaw -= (cx - last.cx) * 0.006; view.hpitch = Math.min(1.45, Math.max(0.3, view.hpitch + (cy - last.cy) * 0.004)); }
+    } else if (P.length > 1 && last.span) view.dist = clampDist(view.dist * last.span / span);
     else if (P.length === 1) {
       view.yaw -= (cx - last.cx) * 0.006;
-      view.pitch = Math.min(1.25, Math.max(0.05, view.pitch + (cy - last.cy) * 0.004));
+      // 歩いているときは下向き(マイナス)まで回せる = 見上げる
+      view.pitch = Math.min(1.25, Math.max(ST.mode === 'walk' ? -0.6 : 0.05, view.pitch + (cy - last.cy) * 0.004));
     }
   }
   last = { n: P.length, cx, cy, span };
 });
-el.addEventListener('wheel', (e) => { e.preventDefault(); view.dist = clampDist(view.dist * Math.exp(e.deltaY * 0.001)); }, { passive: false });
+el.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (view.hako) view.hdist = Math.min(hakoFar * 1.8, Math.max(hakoFar * 0.25, view.hdist * Math.exp(e.deltaY * 0.001)));
+  else view.dist = clampDist(view.dist * Math.exp(e.deltaY * 0.001));
+}, { passive: false });
 const clampDist = (d) => Math.min(ST.mode === 'fly' ? 60 : 30, Math.max(3, d));
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
@@ -213,6 +221,7 @@ addEventListener('resize', () => {
 function showButtons() {
   const walk = ST.mode === 'walk', fly = ST.mode === 'fly';
   $('jump').style.display = walk ? 'block' : 'none';
+  $('hako').style.display = walk ? 'block' : 'none';
   for (const k of ['up', 'down']) $(k).style.display = fly ? 'block' : 'none';
   $('boost').style.display = fly || walk ? 'block' : 'none';   // ダッシュは歩きでも飛行でも
   pad.style.display = walk || fly ? 'block' : 'none';
@@ -295,11 +304,35 @@ function stepWalk(dt) {
   // 神殿に戻った
   if (eggCount === 6 && Math.hypot(me.x - temple.x, me.z - temple.z) < 34) startHatch();
   // カメラ
-  const cp = Math.cos(view.pitch);
-  camera.position.set(me.x + Math.sin(view.yaw) * cp * view.dist, me.y + 1.2 + Math.sin(view.pitch) * view.dist, me.z + Math.cos(view.yaw) * cp * view.dist);
+  if (view.hako) { hakoCamera(); return; }
+  // 見上げ: pitch が 0.05 より下では、カメラは主人公の後ろ低めにとどめて、見る点を空へ上げる
+  const lp = Math.max(0.05, view.pitch), cp = Math.cos(lp);
+  const dist = view.pitch < 0.05 ? view.dist * (1 - Math.min(0.5, (0.05 - view.pitch) * 0.6)) : view.dist;
+  camera.position.set(me.x + Math.sin(view.yaw) * cp * dist, me.y + 1.2 + Math.sin(lp) * dist, me.z + Math.cos(view.yaw) * cp * dist);
   const cg = ground(camera.position.x, camera.position.z) + 0.8;
   if (camera.position.y < cg) camera.position.y = cg;
-  camera.lookAt(me.x, me.y + 1.2, me.z);
+  const up = view.pitch < 0.05 ? Math.tan(Math.min(1.3, 0.05 - view.pitch)) * dist * 1.1 : 0;
+  camera.lookAt(me.x, me.y + 1.2 + up, me.z);
+}
+// ------------------------------------------------ 箱庭ビュー: 公園全体を小さな模型のように上から見る(主人公は光の矢印で示す)
+const hakoC = { x: (B.minx + B.maxx) / 2, z: (B.minz + B.maxz) / 2 };
+const hakoFar = Math.hypot(B.maxx - B.minx, B.maxz - B.minz) * 0.75;
+const hakoMark = new THREE.Mesh(new THREE.ConeGeometry(4, 10, 4), new THREE.MeshBasicMaterial({ color: 0xffd75a, fog: false }));
+hakoMark.rotation.x = Math.PI; hakoMark.visible = false; scene.add(hakoMark);
+const baseFog = { near: scene.fog.near, far: scene.fog.far }, baseFov = camera.fov;
+function setHako(on) {
+  view.hako = on;
+  if (on && !view.hdist) view.hdist = hakoFar;
+  scene.fog.near = on ? hakoFar * 3 : baseFog.near; scene.fog.far = on ? hakoFar * 6 : baseFog.far;
+  camera.fov = on ? 30 : baseFov; camera.far = on ? hakoFar * 8 : 4000; camera.updateProjectionMatrix();
+  hakoMark.visible = on;
+  $('hako').textContent = on ? '🧍 もどる' : '🏝 箱庭';
+}
+function hakoCamera() {
+  const cp = Math.cos(view.hpitch);
+  camera.position.set(hakoC.x + Math.sin(view.hyaw) * cp * view.hdist, Math.sin(view.hpitch) * view.hdist, hakoC.z + Math.cos(view.hyaw) * cp * view.hdist);
+  camera.lookAt(hakoC.x, 0, hakoC.z);
+  hakoMark.position.set(me.x, me.y + 12 + Math.sin(performance.now() / 250) * 2, me.z);
 }
 const angleDiff = (a, b) => ((a - b + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
 
@@ -399,6 +432,7 @@ function stepSparks(dt) {
 let hatchT = 0;
 const hatchEggs = [];
 function startHatch() {
+  if (view.hako) setHako(false);
   if (ST.mode !== 'walk') return;
   ST.mode = 'hatch'; hatchT = 0; showButtons(); stat();
   for (const f of fireballs) scene.remove(f.ring, f.ball);
@@ -440,7 +474,8 @@ function stepHatch(dt, t) {
   camera.position.set(me.x + Math.sin(view.yaw) * cp * view.dist, gy + 3 + Math.sin(view.pitch) * view.dist, me.z + Math.cos(view.yaw) * cp * view.dist);
   camera.lookAt(cx, gy + 3, cz);
 }
-$('ride').addEventListener('click', startFly);
+$('ride').addEventListener('click', () => { setHako(false); startFly(); });
+$('hako').addEventListener('click', () => setHako(!view.hako));
 function startFly() {
   $('ride').style.display = 'none';
   ST.mode = 'fly';
