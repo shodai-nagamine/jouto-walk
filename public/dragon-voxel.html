@@ -17,6 +17,7 @@
   #toast { position: fixed; left: 50%; top: 120px; transform: translateX(-50%); max-width: 86vw; background: #fff6e0f0; color: #3a2450; border-radius: 10px;
     padding: 8px 12px; font-size: 14px; box-shadow: 0 2px 8px #0005; opacity: 0; transition: opacity .4s; pointer-events: none; text-align: center; }
   #back { position: fixed; right: 10px; top: 10px; background: #1b1433c0; border-radius: 14px; padding: 6px 10px; font-size: 12px; color: #fff3d6; text-decoration: none; }
+  #hako { position: fixed; left: 8px; top: 74px; border: 0; border-radius: 14px; padding: 6px 12px; font-size: 13px; font-weight: bold; background: #1b1433c0; color: #fff3d6; }
   .btn { position: fixed; border: 0; border-radius: 50%; color: #fff; font-weight: bold; box-shadow: 0 2px 6px #0005; touch-action: none; display: none; }
   #jump { right: 16px; bottom: 40px; width: 78px; height: 78px; background: #2f8fd8; font-size: 14px; }
   #up { right: 16px; bottom: 120px; width: 66px; height: 66px; background: #4aa86a; font-size: 13px; }
@@ -46,6 +47,7 @@
 <button id="up" class="btn">上へ</button>
 <button id="down" class="btn">下へ</button>
 <button id="boost" class="btn">ダッシュ</button>
+<button id="hako">🏝 箱庭</button>
 <button id="ride">🐉 ドラゴンに乗る</button>
 <div id="pad"><div id="knob"></div></div>
 <div id="title">
@@ -59,7 +61,7 @@
   <small>左下スティック(WASD)で歩く・画面ドラッグで見回す</small>
 </div>
 <script>window.__load = { p: 0, next: 15 };</script>
-<script src="./fantasy_loader.js?v=2"></script>
-<script type="module" src="./fantasy.js?v=5"></script>
+<script src="./fantasy_loader.js?v=3"></script>
+<script type="module" src="./fantasy.js?v=6"></script>
 </body>
 </html>
