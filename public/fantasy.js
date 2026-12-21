@@ -7,6 +7,7 @@
 import * as THREE from './lib/three.module.js';
 import { createKodomo } from './kodomo.js';
 import { makeDragon, animateDragon, makeHero, makeEgg, makeIsland } from './fantasy_dragon.js';
+import { createFineGround } from './fantasy_fine.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -69,7 +70,9 @@ const kodomo = createKodomo({
 });
 await kodomo.load();
 const B = kodomo.bounds();
-const ground = (x, z) => kodomo.groundAt(Math.min(B.maxx - 0.5, Math.max(B.minx + 0.5, x)), Math.min(B.maxz - 0.5, Math.max(B.minz + 0.5, z))) ?? 0;
+// 足元 56m は 1m・25cm 刻みの細かい地形(fantasy_fine.js)、その外はこどもの国の 2m・50cm の箱
+const fine = createFineGround({ kodomo, scene });
+const ground = (x, z) => fine.groundAt(x, z) ?? kodomo.groundAt(Math.min(B.maxx - 0.5, Math.max(B.minx + 0.5, x)), Math.min(B.maxz - 0.5, Math.max(B.minz + 0.5, z))) ?? 0;
 const MID = { x: (B.minx + B.maxx) / 2, z: (B.minz + B.maxz) / 2 };
 const temple = kodomo.museum();
 temple.y = ground(temple.x, temple.z);
@@ -526,6 +529,7 @@ function placeAtGate() {
   me.y = ground(me.x, me.z); me.air = false; me.vy = 0;
 }
 placeAtGate();
+fine.update(me.x, me.z); me.y = ground(me.x, me.z);
 Y.x = me.x + 60; Y.z = me.z;
 if (Q.has('eggs')) { const n = Math.min(6, +Q.get('eggs') || 6); for (const e of eggs.slice(0, n)) { e.got = true; e.g.visible = false; } eggCount = n; }
 stat(); showButtons();
@@ -557,6 +561,7 @@ renderer.setAnimationLoop((now) => {
   for (const e of eggs) if (!e.got) { e.egg.rotation.y = t * 0.8; e.egg.position.y = 0.6 + Math.sin(t * 2 + e.x) * 0.25; }
   for (const s of islands) s.m.position.y = s.y0 + Math.sin(t * 0.4 + s.ph) * 1.5;
   const focus = ST.mode === 'fly' ? hikari.position : hero.getWorldPosition(new THREE.Vector3());
+  fine.update(focus.x, focus.z);
   motes.position.set(focus.x, focus.y - 5, focus.z);
   motes.rotation.y = t * 0.03;
   sky.position.copy(camera.position);
