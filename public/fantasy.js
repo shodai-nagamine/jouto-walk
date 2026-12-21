@@ -63,6 +63,7 @@ function hurtFlash() { $('flash').style.opacity = 0.45; setTimeout(() => ($('fla
 // ------------------------------------------------ 舞台(こどもの国のボクセル地形)
 const solids = [];
 const me = { x: 0, z: 0, y: 0, vy: 0, air: false, yaw: 0, ph: 0, hearts: 3, inv: 0 };
+window.__load = { p: 15, next: 70 };   // ローディング画面の % 表示用
 const kodomo = createKodomo({
   scene, voxel: true, say: () => {},
   addSolid(cx, cz, w, d, yaw, top) { solids.push({ cx, cz, hw: w / 2, hd: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), top: top ?? Infinity }); },
@@ -70,6 +71,7 @@ const kodomo = createKodomo({
   getPlayer: () => me,
 });
 await kodomo.load();
+window.__load = { p: 70, next: 92 };
 const B = kodomo.bounds();
 // 足元 56m は 1m・25cm 刻みの細かい地形(fantasy_fine.js)、その外はこどもの国の 2m・50cm の箱
 const fine = createFineGround({ kodomo, scene });
@@ -211,7 +213,8 @@ addEventListener('resize', () => {
 function showButtons() {
   const walk = ST.mode === 'walk', fly = ST.mode === 'fly';
   $('jump').style.display = walk ? 'block' : 'none';
-  for (const k of ['up', 'down', 'boost']) $(k).style.display = fly ? 'block' : 'none';
+  for (const k of ['up', 'down']) $(k).style.display = fly ? 'block' : 'none';
+  $('boost').style.display = fly || walk ? 'block' : 'none';   // ダッシュは歩きでも飛行でも
   pad.style.display = walk || fly ? 'block' : 'none';
   $('msg').textContent = walk ? (eggCount < 6 ? '光の柱がたまごの目印。右上の矢印の方へ' : '矢印の方の神殿へ戻ろう')
     : fly ? 'スティックで曲がる・上へ/下へで高さ。星の輪をくぐろう' : '';
@@ -249,10 +252,13 @@ function stepWalk(dt) {
   const [fx, fz] = input();
   const L = Math.hypot(fx, fz), P = hero.userData.parts;
   if (L > 0.1) {
-    const k = Math.min(1, L), run = keys.has('shift') || L > 0.9;
+    const k = Math.min(1, L), dash = hold.boost || keys.has('shift'), run = dash || L > 0.9;
     const c = Math.cos(view.yaw), sn = Math.sin(view.yaw);
     const wx = (fx * c + fz * sn) / L, wz = (-fx * sn + fz * c) / L;
-    const v = (run ? 4.2 : 2) * (me.boost > 0 ? 1.6 : 1) * k * dt;   // クイナ走り(R08)で速くなる
+    // ダッシュ(ボタン長押し / Shift)は 8m/s。クイナ走り(R08)でさらに速くなる
+    const v = (dash ? 8 : run ? 4.2 : 2) * (me.boost > 0 ? 1.6 : 1) * (dash ? 1 : k) * dt;
+    me.dash = dash;
+    if (dash && !me.air && (me.dustT = (me.dustT ?? 0) - dt) < 0) { me.dustT = 0.12; burst(me.x - wx * 0.5, me.y + 0.1, me.z - wz * 0.5, 0xd8c8a0, 3); }
     me.x += wx * v; me.z += wz * v;
     me.yaw = Math.atan2(-wx, -wz);
     collide();
@@ -510,7 +516,7 @@ const dirWord = (dx, dz) => ['北', '北東', '東', '南東', '南', '南西', 
 const npcs = [];
 function npc(g, x, z, r, talk) {
   g.position.set(x, ground(x, z), z); scene.add(g);
-  const n = { g, x, z, r, talk, cool: 0, talkT: 0, met: false };
+  const n = { g, x, z, r, talk, cool: 0, talkT: 0, met: false, home: { x, z }, roam: 0, spd: 1, tx: x, tz: z, wait: Math.random() * 3, moving: false };
   npcs.push(n); return n;
 }
 // R01 シーサーのマモル: 神殿の門番。近づくとハートを満タンにしてくれる
@@ -539,18 +545,37 @@ const gaju = npc(makeGaju(), gajuSpots[0].x, gajuSpots[0].z, 3.5, (n) => {
   // 次の隠れ場所へ
   setTimeout(() => {
     burst(n.g.position.x, n.g.position.y + 0.5, n.g.position.z, 0xd93628, 20);
-    gajuAt = (gajuAt + 1) % gajuSpots.length; n.x = gajuSpots.at(gajuAt).x; n.z = gajuSpots.at(gajuAt).z;
+    gajuAt = (gajuAt + 1) % gajuSpots.length; n.x = n.tx = gajuSpots.at(gajuAt).x; n.z = n.tz = gajuSpots.at(gajuAt).z; n.home = { x: n.x, z: n.z };
   }, 3500);
   return msg;
 });
+// 歩き回り: roam > 0 のキャラは home のまわり roam m を、立ち止まっては次の場所へ歩く。
+// 主人公が近く(6m)にいると立ち止まってこちらを向く
+function roam(n, dt, d) {
+  n.moving = false;
+  if (!n.roam || n.talkT > 0 || d < 6) return;
+  if (n.wait > 0) { n.wait -= dt; return; }
+  const dx = n.tx - n.x, dz = n.tz - n.z, L = Math.hypot(dx, dz);
+  if (L < 0.4) {                                   // 着いた: ひと休みして次の行き先
+    n.wait = 1.5 + Math.random() * 3.5;
+    const a = Math.random() * Math.PI * 2, r = n.roam * Math.sqrt(Math.random());
+    n.tx = n.home.x + Math.cos(a) * r; n.tz = n.home.z + Math.sin(a) * r;
+    return;
+  }
+  const v = Math.min(L, n.spd * dt);
+  n.x += dx / L * v; n.z += dz / L * v; n.moving = true;
+  faceTo(n.g, n.tx, n.tz, dt, 5);
+}
 function stepNpcs(dt, t) {
   for (const n of npcs) {
     n.cool -= dt; n.talkT -= dt;
-    n.g.position.set(n.x, ground(n.x, n.z), n.z);
     const d = Math.hypot(me.x - n.x, me.z - n.z);
-    if (d < 14) faceTo(n.g, me.x, me.z, dt, 3);
+    roam(n, dt, d);
+    n.g.position.set(n.x, ground(n.x, n.z), n.z);
+    if (n.moving) { n.g.position.y += Math.abs(Math.sin(t * 9)) * 0.08; n.g.rotation.z = Math.sin(t * 9) * 0.06; } else n.g.rotation.z = 0;   // てくてく揺れる
+    if (d < 14 && !n.moving) faceTo(n.g, me.x, me.z, dt, 3);
     if (ST.mode === 'walk' && d < n.r && n.cool <= 0 && $('title').style.display === 'none') { say(n.talk(n), 5); n.met = true; n.cool = 10; n.talkT = 2.5; }
-    n.g.userData.anim(t, n.talkT > 0);
+    if (!n.ownAnim) n.g.userData.anim(t, n.talkT > 0);
   }
   for (const e of eggs) if (e.hint > 0) { e.hint -= dt; e.g.children.at(1).scale.set(e.hint > 0 ? 3 : 1, 1, e.hint > 0 ? 3 : 1); }
 }
@@ -586,6 +611,12 @@ const yamane = npc(makeYamane(), yamaneHome.x, yamaneHome.z, 3, () => {
   for (const e of eggs) if (!e.got) e.hint = 20;
   return hid.length ? `ヤマネだにゃ。ヌスットンが隠したたまごは${hid.map((e) => e.zone).join('と')}だにゃ。全部の光を太くしておいたにゃ` : 'ヤマネだにゃ。暗くても光は見えるにゃ。残りのたまごの光を太くしておいたにゃ';
 });
+// それぞれの暮らしの範囲(設定 Doc の「暮らし」に合わせて): マモル・ホーホーは神殿の前、ガジュは隠れ場所の近く、ヤマネは沢ぞい
+Object.assign(mamoru, { roam: 7, spd: 0.9 });
+Object.assign(hoho, { roam: 6, spd: 0.7 });
+Object.assign(gaju, { roam: 6, spd: 1.6 });
+Object.assign(yamane, { roam: 14, spd: 1.4, ownAnim: true });
+kuina.ownAnim = true; washi.ownAnim = true;
 function stepHelpers(dt, t) {
   me.boost = Math.max(0, (me.boost ?? 0) - dt); me.guard = Math.max(0, (me.guard ?? 0) - dt);
   kuina.g.userData.anim(t, kuina.move(dt));
@@ -600,8 +631,9 @@ function stepHelpers(dt, t) {
   } else {
     if (Math.hypot(washi.x - washiHome.x, washi.z - washiHome.z) > 1) { washi.x = washiHome.x; washi.z = washiHome.z; }
     washi.g.position.y += washi.perchY;
+    washi.g.userData.anim(t, false);
   }
-  yamane.g.userData.anim(t, false);
+  yamane.g.userData.anim(t, yamane.moving);
 }
 
 // R04 カゲコウモリ(3 匹): 近づくと追ってくる。触られるとたまごを 1 つ元の場所へ戻される。上から踏めば追い払える
@@ -759,6 +791,7 @@ fine.update(me.x, me.z); me.y = ground(me.x, me.z);
 Y.x = me.x + 60; Y.z = me.z;
 if (Q.has('eggs')) { const n = Math.min(6, +Q.get('eggs') || 6); for (const e of eggs.slice(0, n)) { e.got = true; e.g.visible = false; } eggCount = n; }
 stat(); showButtons();
+window.__load = { p: 100, next: 100 };
 $('start').disabled = false; $('start').textContent = 'はじめる';
 const begin = () => {
   $('title').style.display = 'none';

@@ -26,11 +26,27 @@
   };
   // 星と丘(ずっと同じ並び)
   const stars = Array.from({ length: 40 }, (_, i) => [(i * 73) % W, (i * 37) % (GY - 40)]);
-  const hills = Array.from({ length: 12 }, (_, i) => [i * 48, 16 + ((i * 29) % 5) * 8]);
+  // 森: 奥(ゆっくり)と手前(速め)の2列の木。丸い木(ガジュマル風)ととがった木(マツ風)をまぜる
+  const farTrees = Array.from({ length: 14 }, (_, i) => ({ x: i * 26, h: 26 + ((i * 29) % 5) * 6, kind: (i * 7) % 3 }));
+  const nearTrees = Array.from({ length: 8 }, (_, i) => ({ x: i * 44, h: 34 + ((i * 17) % 4) * 7, kind: (i * 5) % 3 }));
+  function tree(x, base, h, kind, leaf, trunk) {
+    const tw = 4;
+    g.fillStyle = trunk; g.fillRect(Math.round(x - tw / 2), base - h * 0.45, tw, h * 0.45);
+    g.fillStyle = leaf;
+    if (kind === 0) {                       // とがった木: 下ほど広い段々
+      for (let k = 0; k < 4; k++) { const w = 22 - k * 5, y = base - h * 0.35 - (k + 1) * h * 0.16; g.fillRect(Math.round(x - w / 2), Math.round(y), w, Math.ceil(h * 0.18)); }
+    } else {                                // 丸い木: 箱を重ねたこんもり
+      const r = h * 0.32, cy = base - h * 0.62;
+      g.fillRect(Math.round(x - r), Math.round(cy - r * 0.6), Math.round(r * 2), Math.round(r * 1.2));
+      g.fillRect(Math.round(x - r * 0.7), Math.round(cy - r), Math.round(r * 1.4), Math.round(r * 2));
+      if (kind === 2) g.fillRect(Math.round(x + r * 0.3), Math.round(cy - r * 1.2), Math.round(r * 0.8), Math.round(r * 0.8));
+    }
+  }
+  const wrap = (x0, speed, span) => ((x0 - scroll * speed) % span + span) % span - 24;
 
   const hero = { x: 56, y: 0, vy: 0, air: false };
   const balls = [];
-  let t = 0, last = performance.now(), nextShot = 1.2, scroll = 0, dodged = 0;
+  let t = 0, last = performance.now(), nextShot = 1.2, scroll = 0, dodged = 0, shown = 0;
   function frame(now) {
     if (getComputedStyle(document.getElementById('title')).display === 'none') return;   // ゲームが始まったら止める
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; t += dt;
@@ -41,11 +57,9 @@
     g.fillStyle = sky; g.fillRect(0, 0, W, H);
     for (const [x, y] of stars) px(x, y, 0.5, 0.5, (Math.floor(t * 3 + x) % 5) ? '#fff6d0' : '#fff6d055');
     px(W - 170, 14, 5, 5, '#fff0c8');                                     // 月
-    // 遠くの丘(ゆっくり流れる)
-    for (const [x0, h] of hills) {
-      const x = ((x0 - scroll * 0.3) % (W + 48) + W + 48) % (W + 48) - 48;
-      g.fillStyle = '#3f2f6a'; g.fillRect(x, GY - h, 48, h);
-    }
+    // 森(奥の木はゆっくり、手前の木は速めに流れる)
+    for (const tr of farTrees) tree(wrap(tr.x, 0.25, 14 * 26), GY, tr.h, tr.kind, '#3b3a6e', '#2e2a52');
+    for (const tr of nearTrees) tree(wrap(tr.x, 0.55, 8 * 44), GY, tr.h, tr.kind, '#24503a', '#3a2a22');
     // 地面のブロック
     for (let x = -((scroll) % 16); x < W; x += 16) {
       g.fillStyle = '#4f8a3a'; g.fillRect(x, GY, 16, 6);
@@ -80,6 +94,18 @@
     // よけた数
     g.fillStyle = '#fff3d6'; g.font = 'bold 12px system-ui, sans-serif';
     g.fillText(`よけた火の玉 ${dodged}`, 8, 16);
+    // 読み込みの進み具合(fantasy.js が window.__load.p に 0〜100 を入れる。段階のあいだは少しずつ進める)
+    const L = window.__load || { p: 0, next: 20 };
+    shown = Math.max(shown, Math.min(L.p >= 100 ? 100 : L.next - 1, shown + dt * (L.p >= 100 ? 120 : 6)), L.p);
+    const pc = Math.floor(Math.min(100, shown));
+    const bw = W - 16;
+    g.fillStyle = '#0008'; g.fillRect(8, H - 12, bw, 6);
+    g.fillStyle = pc >= 100 ? '#7ad85a' : '#ffb43a'; g.fillRect(8, H - 12, bw * pc / 100, 6);
+    g.fillStyle = '#fff3d6'; g.textAlign = 'right';
+    g.fillText(pc >= 100 ? 'じゅんびOK 100%' : `読み込み中 ${pc}%`, W - 8, H - 16);
+    g.textAlign = 'left';
+    const btn = document.getElementById('start');
+    if (btn && btn.disabled) btn.textContent = `読み込み中… ${pc}%`;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
